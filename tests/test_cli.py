@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""End-to-end CLI and Luau integration tests for envlog.py."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ENVLOG = ROOT / "envlog.py"
+LUAU_TESTS = ROOT / "tests" / "test_luau.luau"
+
+
+def resolve_luau() -> str | None:
+    cand = os.environ.get("LUAU_EXECUTABLE")
+    if cand and (Path(cand).is_file() or shutil.which(cand)):
+        return cand
+    return shutil.which("luau")
+
+
+def run_cli(
+    args: list[str],
+    *,
+    stdin_bytes: bytes | None = None,
+    luau_bin: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    if luau_bin:
+        env["LUAU_EXECUTABLE"] = luau_bin
+    return subprocess.run(
+        [sys.executable, str(ENVLOG), *args],
+        input=stdin_bytes,
+        capture_output=True,
+        env=env,
+        timeout=30,
+    )
+
+
+class EnvlogCliTests(unittest.TestCase):
+    luau_bin: str | None = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.luau_bin = resolve_luau()
+        if not cls.luau_bin:
+            raise unittest.SkipTest("luau binary not found (set LUAU_EXECUTABLE or install luau)")
+
+    def test_luau_module_suite(self) -> None:
+        assert self.luau_bin is not None
+        res = subprocess.run(
+            [self.luau_bin, str(LUAU_TESTS)],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, msg=f"stderr:\n{res.stderr}\nstdout:\n{res.stdout}")
+        self.assertIn("ALL LUAU TESTS PASSED", res.stdout)
+
+    def test_stdin_readme_snippet_and_summary(self) -> None:
+        snippet = (
+            b'local Players = game:GetService("Players")\n'
+            b'local p = Instance.new("Part")\n'
+            b"p.Size = Vector3.new(10, 1, 10)\n"
+            b"p.Parent = workspace\n"
+            b"print(p.Name, p.Size.X)\n"
+        )
+        res = run_cli(["-"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        stdout = res.stdout.decode("utf-8")
+        stderr = res.stderr.decode("utf-8")
+        self.assertEqual(
+            stdout,
+            'local players = game:GetService("Players")\n'
+            'local part = Instance.new("Part")\n'
+            "part.Size = Vector3.new(10, 1, 10)\n"
+            "part.Parent = workspace\n"
+            'print("Part", 10)\n',
+        )
+        self.assertIn("SUMMARY\tevents=5\tops=655\tinstances=1", stderr)
+        self.assertIn("service:Players=1", stderr)
+
+    def test_file_input_raw_and_filter_and_no_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "demo.luau"
+            script.write_text(
+                'local p = Instance.new("Part")\n'
+                'p.Name = "Box"\n'
+                'print("hello", 123)\n'
+                'warn("careful")\n',
+                encoding="utf-8",
+            )
+            r_raw = run_cli([str(script), "--raw", "--no-summary"], luau_bin=self.luau_bin)
+            self.assertEqual(r_raw.returncode, 0)
+            self.assertEqual(r_raw.stdout.decode("utf-8"), "hello\t123\ncareful\n")
+            self.assertEqual(r_raw.stderr.decode("utf-8"), "")
+
+            r_filt = run_cli([str(script), "--filter", "create,warn", "--no-summary"], luau_bin=self.luau_bin)
+            self.assertEqual(r_filt.returncode, 0)
+            self.assertEqual(
+                r_filt.stdout.decode("utf-8"),
+                'local part = Instance.new("Part")\nwarn("careful")\n',
+            )
+
+    def test_json_output_reads_and_unknown(self) -> None:
+        snippet = (
+            b'local p = Instance.new("Part")\n'
+            b"local _ = p.Name\n"
+            b"local _u = p.DoesNotExistAtAll\n"
+            b'print("ok")\n'
+        )
+        res = run_cli(["-", "--json", "--log-reads"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        data = json.loads(res.stdout.decode("utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["timed_out"])
+        self.assertIsNone(data["load_error"])
+        self.assertIsNone(data["runtime_error"])
+        kinds = [e["kind"] for e in data["events"]]
+        self.assertIn("get", kinds)
+        self.assertIn("create", kinds)
+        self.assertIn("print", kinds)
+        self.assertEqual(data["raw_prints"], ["ok"])
+        self.assertEqual(data["summary"]["unknown"].get("Part.DoesNotExistAtAll"), 1)
+
+    def test_log_unknown_in_summary(self) -> None:
+        snippet = b'local p = Instance.new("Part")\nlocal _ = p.BogusField\n'
+        res = run_cli(["-", "--log-unknown"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("unknown:Part.BogusField=1", res.stderr.decode("utf-8"))
+
+    def test_byte_encoding_special_strings_and_utf8(self) -> None:
+        snippet = (
+            'local s = "quote\\"slash\\\\nl\\n]=]😀"\n'
+            "print(s)\n"
+        ).encode("utf-8")
+        res = run_cli(["-", "--raw", "--no-summary"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout.decode("utf-8"), 'quote"slash\\nl\n]=]😀\n')
+
+    def test_load_error_returns_1(self) -> None:
+        res = run_cli(["-"], stdin_bytes=b"local x =", luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stdout.decode("utf-8").startswith("LOAD_ERROR\t"))
+
+        res_json = run_cli(["-", "--json"], stdin_bytes=b"local x =", luau_bin=self.luau_bin)
+        self.assertEqual(res_json.returncode, 1)
+        data = json.loads(res_json.stdout.decode("utf-8"))
+        self.assertFalse(data["ok"])
+        self.assertIsNotNone(data["load_error"])
+
+    def test_runtime_error_and_budget_and_strict_exit(self) -> None:
+        inf_loop = b'print("start")\nwhile true do local _ = Vector3.new(1,2,3) end\n'
+        r_default = run_cli(["-", "--budget", "500"], stdin_bytes=inf_loop, luau_bin=self.luau_bin)
+        self.assertEqual(r_default.returncode, 0)
+        self.assertIn('print("start")', r_default.stdout.decode("utf-8"))
+        self.assertIn("RUNTIME_ERROR\tinstruction budget exceeded", r_default.stderr.decode("utf-8"))
+
+        r_strict = run_cli(["-", "--budget", "500", "--strict-exit"], stdin_bytes=inf_loop, luau_bin=self.luau_bin)
+        self.assertEqual(r_strict.returncode, 1)
+        self.assertIn("RUNTIME_ERROR\tinstruction budget exceeded", r_strict.stderr.decode("utf-8"))
+
+    def test_max_instances_limit(self) -> None:
+        code = b'for i = 1, 10 do Instance.new("Part") end\n'
+        res = run_cli(["-", "--max-instances", "3", "--strict-exit"], stdin_bytes=code, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("RUNTIME_ERROR\tinstance limit exceeded", res.stderr.decode("utf-8"))
+
+    def test_timeout_streams_partial_events_and_exits_124(self) -> None:
+        code = b'local p = Instance.new("Part")\nprint("before_hang")\nwhile true do end\n'
+        res = run_cli(["-", "--timeout", "0.4", "--opt", "0"], stdin_bytes=code, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 124)
+        self.assertIn("timed out after 0.4s", res.stderr.decode("utf-8"))
+        if shutil.which("stdbuf"):
+            stdout = res.stdout.decode("utf-8")
+            self.assertIn('local part = Instance.new("Part")', stdout)
+            self.assertIn('print("before_hang")', stdout)
+
+        r_json = run_cli(["-", "--timeout", "0.3", "--json"], stdin_bytes=code, luau_bin=self.luau_bin)
+        self.assertEqual(r_json.returncode, 124)
+        data = json.loads(r_json.stdout.decode("utf-8"))
+        self.assertFalse(data["ok"])
+        self.assertTrue(data["timed_out"])
+
+    def test_optimization_levels(self) -> None:
+        for opt in ("0", "1", "2"):
+            res = run_cli(["-", "-O", opt, "--raw", "--no-summary"], stdin_bytes=b'print("o' + opt.encode() + b'")\n', luau_bin=self.luau_bin)
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(res.stdout.decode("utf-8"), f"o{opt}\n")
+
+    def test_invalid_cli_args(self) -> None:
+        self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
+        self.assertEqual(run_cli(["-", "--timeout", "-1"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)
+        self.assertEqual(run_cli(["-", "--budget", "nan"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
