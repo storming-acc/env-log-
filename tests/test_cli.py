@@ -126,6 +126,9 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertIn("create", kinds)
         self.assertIn("print", kinds)
         self.assertEqual(data["raw_prints"], ["ok"])
+        self.assertIsInstance(data["summary"]["classes"], dict)
+        self.assertIsInstance(data["summary"]["services"], dict)
+        self.assertEqual(data["summary"]["services"], {})
         self.assertEqual(data["summary"]["unknown"].get("Part.DoesNotExistAtAll"), 1)
 
     def test_log_unknown_in_summary(self) -> None:

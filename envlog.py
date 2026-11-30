@@ -204,20 +204,25 @@ def run_envlog(args: argparse.Namespace) -> int:
     filtered_events = [e for e in events if not filter_kinds or e["kind"] in filter_kinds]
 
     if args.json:
+        s_obj = summary or {}
+
+        def _as_dict(val: Any) -> dict[str, Any]:
+            return val if isinstance(val, dict) else {}
+
         out_obj: dict[str, Any] = {
             "ok": (load_error is None and runtime_error is None and not timed_out and returncode == 0),
             "timed_out": timed_out,
             "load_error": load_error,
             "runtime_error": runtime_error,
             "events": filtered_events,
-            "raw_prints": (summary or {}).get("rawPrints", []),
+            "raw_prints": s_obj.get("rawPrints", []),
             "summary": {
-                "events": (summary or {}).get("events", len(events)),
-                "ops": (summary or {}).get("ops", 0),
-                "instances": (summary or {}).get("instances", 0),
-                "classes": (summary or {}).get("classes", {}),
-                "services": (summary or {}).get("services", {}),
-                "unknown": (summary or {}).get("unknown", {}),
+                "events": s_obj.get("events", len(events)),
+                "ops": s_obj.get("ops", 0),
+                "instances": s_obj.get("instances", 0),
+                "classes": _as_dict(s_obj.get("classes")),
+                "services": _as_dict(s_obj.get("services")),
+                "unknown": _as_dict(s_obj.get("unknown")),
             },
         }
         sys.stdout.write(json.dumps(out_obj, indent=2) + "\n")
