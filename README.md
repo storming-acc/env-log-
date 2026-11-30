@@ -50,8 +50,10 @@ LUAU_EXECUTABLE=/path/to/luau python3 envlog.py script.luau
 - `--executor`: Enable Roblox executor (UNC) globals (`getgenv`, `getrenv`, `gethui`, `cloneref`, `crypt`, `Drawing`, `request`, in-memory virtual FS, etc.) — enabled by default
 - `--no-executor`: Run in standard Roblox client mode without executor globals
 - `--executor-name NAME`: Executor name returned by `identifyexecutor()` / `getexecutorname()` (default `"Wave"`)
-- `--deobf`: Apply static deobfuscation passes (Luraph, Moonsec, IronBrew2, PSU, Prometheus, WeAreDevs) before execution
+- `--deobf`: Apply static deobfuscation (auto-routing to specialized devirtualizers + generic simplification passes) before execution
 - `--deobf-only`: Run static deobfuscation only and emit simplified Luau source without executing
+- `--deobf-tool TOOL`: Force a specific specialized static deobfuscator (`auto`, `generic`, `moonsec`, `ib2`, `f77`, `prometheus`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `arcway`, `luau_vm_v3`)
+- `--list-deobfs`: List all integrated static deobfuscators and runtime availability
 - `--detect-obf`: Detect obfuscator watermarks/signatures without executing
 - `--no-rename`: Keep original confusable identifier names during `--deobf`/`--deobf-only`
 
@@ -125,7 +127,8 @@ SUMMARY	events=5	ops=665	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 ## Files
 
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
-- `deobf.py` — Obfuscator detector and static deobfuscation/formatting passes (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `PSU`, `Prometheus`, `WeAreDevs`, `LuaObfuscator`: `LPH_*` macros, escape/string/base64 decoding, constant/bit32 folding, array-rotation & constant-table inlining, table-register promotion, constant-local propagation, numeric CFF state-machine unflattening, dead-code removal, loader unwrapping, MoonVeil VM dump string extraction, confusable identifier renaming)
+- `deobf.py` — Obfuscator detector and static deobfuscation/routing orchestrator (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `77fuscator`, `PSU`, `Prometheus`, `Hercules`, `Clyde`, `Ironveil`, `SnowVeil`, `Arcway`, `WeAreDevs`, `LuaObfuscator`: auto-routes to specialized VM lifters in `deobfuscators/` and falls back to multi-pass static simplification, CFF unflattening, string/constant folding, and formatting)
+- `deobfuscators/` — Unified registry and 13 integrated static deobfuscators (`moonsec`, `ib2`, `f77`, `prometheus`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `arcway`, `luau_vm_v3`) plus shared Lua 5.1 AST & bytecode IR/lifter (`lua_ast.py`, `luac_lift.py`); see `deobfuscators/README.md`
 - `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
 - `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
 - `executor.luau` — Virtual executor (UNC) globals and in-memory filesystem (enabled by default)
@@ -136,6 +139,8 @@ SUMMARY	events=5	ops=665	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 - `json.luau` — Strict JSON encoder/decoder for `HttpService` and IPC
 - `tests/test_luau.luau` — Luau unit & integration test suite
 - `tests/test_cli.py` — End-to-end CLI test suite
+- `tests/test_deobf.py` — Static deobfuscator unit & semantic-equivalence tests
+- `tests/test_specialized_deobfs.py` — Specialized devirtualizer & CLI routing test suite
 
 ## Safety
 
