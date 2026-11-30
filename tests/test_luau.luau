@@ -737,7 +737,11 @@ do
 			assert(#getconnections(game:GetService("RunService").Heartbeat) >= 1)
 			assert(getrawmetatable({}) == nil and type(getrawmetatable(game)) == "table")
 			local lockedTbl = setmetatable({}, { __metatable = "Locked!" })
-			assert(getmetatable(lockedTbl) == "Locked!" and type(getrawmetatable(lockedTbl)) == "table")
+			local rmt2 = getrawmetatable(lockedTbl)
+			assert(getmetatable(lockedTbl) == "Locked!" and type(rmt2) == "table" and rmt2.__metatable == "Locked!")
+			setreadonly(rmt2, false)
+			rmt2.__probe = true
+			assert(rmt2.__probe == true)
 			assert(isexecutorclosure(writefile) == true and isexecutorclosure(math.sin) == false)
 			local hookRepl = function() return { Success = true, StatusCode = 499, Body = "" } end
 			hookfunction(request, hookRepl)
