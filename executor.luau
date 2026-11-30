@@ -186,6 +186,32 @@ local function sha256Hex(msg: string): string
 	return string.format("%08x%08x%08x%08x%08x%08x%08x%08x", h0, h1, h2, h3, h4, h5, h6, h7)
 end
 
+local function hexToBytes(hex: string): string
+	local out = table.create(#hex // 2)
+	local idx = 1
+	for i = 1, #hex, 2 do
+		out[idx] = string.char(tonumber(string.sub(hex, i, i + 1), 16) or 0)
+		idx += 1
+	end
+	return table.concat(out)
+end
+
+local function hmacSha256Hex(msg: string, key: string): string
+	local k = if #key > 64 then hexToBytes(sha256Hex(key)) else key
+	if #k < 64 then
+		k = k .. string.rep("\0", 64 - #k)
+	end
+	local oPad = table.create(64)
+	local iPad = table.create(64)
+	for i = 1, 64 do
+		local kb = string.byte(k, i)
+		oPad[i] = string.char(bit32.bxor(kb, 0x5c))
+		iPad[i] = string.char(bit32.bxor(kb, 0x36))
+	end
+	local innerRaw = hexToBytes(sha256Hex(table.concat(iPad) .. msg))
+	return sha256Hex(table.concat(oPad) .. innerRaw)
+end
+
 -- ============================================================================
 -- Pure-Luau LZ4 Block Codec
 -- ============================================================================
@@ -561,6 +587,9 @@ function executor.install(ctx: ExecutorContext)
 		return wrapper
 	end
 
+	local hookedOriginals: { [any]: { target: any, orig: any } } = setmetatable({}, { __mode = "k" }) :: any
+	local hookedByTarget: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
+
 	local function hookfunctionFn(target: any, replacement: any): (...any) -> ...any
 		env.charge(20)
 		if type(target) ~= "function" then
@@ -570,6 +599,10 @@ function executor.install(ctx: ExecutorContext)
 			error(`invalid argument #2 to 'hookfunction' (function expected, got {env.typeof_fn(replacement)})`, 0)
 		end
 		local orig = clonefunctionFn(target)
+		if not hookedByTarget[target] then
+			hookedByTarget[target] = orig
+		end
+		hookedOriginals[replacement] = { target = target, orig = hookedByTarget[target] }
 		for k, v in base do
 			if v == target then
 				base[k] = replacement
@@ -582,6 +615,50 @@ function executor.install(ctx: ExecutorContext)
 		end
 		env.ev("call", "hookfunction(target, replacement)")
 		return orig
+	end
+
+	local function restorefunctionFn(target: any)
+		env.charge(15)
+		local rec = hookedOriginals[target]
+		local restoreTo = if rec then rec.orig else hookedByTarget[target]
+		if restoreTo then
+			for k, v in base do
+				if v == target or (rec and v == rec.target) then
+					base[k] = restoreTo
+				end
+			end
+			for k, v in renv do
+				if v == target or (rec and v == rec.target) then
+					renv[k] = restoreTo
+				end
+			end
+		end
+		env.ev("call", "restorefunction(target)")
+	end
+
+	-- Remember genuine functions from renv (including stdlib tables) before executor globals are overlaid
+	local renvFuncs: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+	for _, rv in renv do
+		if type(rv) == "function" then
+			renvFuncs[rv] = true
+		elseif type(rv) == "table" and rv ~= renv then
+			for _, sub in rv do
+				if type(sub) == "function" then
+					renvFuncs[sub] = true
+				end
+			end
+		end
+	end
+
+	local function isexecutorclosureFn(fn: any): boolean
+		env.charge(5)
+		if type(fn) ~= "function" then
+			return false
+		end
+		if renvFuncs[fn] then
+			return false
+		end
+		return true
 	end
 
 	-- HTTP request
@@ -600,12 +677,16 @@ function executor.install(ctx: ExecutorContext)
 		}
 	end
 
-	-- Clipboard, FPS cap, thread identity, namecall & protected GUI state
+	-- Clipboard, FPS cap, thread identity, namecall, metatable tracking & protected GUI state
 	local clipboardData = ""
 	local fpsCap = 60
 	local namecallMethod = ""
-	local threadIdentity = 8
+	local threadIdentity = 7
 	local protectedGuis: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+	local trackedMetatables: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
+	local lockedProxyMeta = table.freeze({
+		__metatable = "The metatable is locked",
+	})
 
 	local function setclipboardFn(text: string)
 		env.charge(15)
@@ -684,6 +765,10 @@ function executor.install(ctx: ExecutorContext)
 		hash = function(data: string, _algo: string?): string
 			env.charge(40)
 			return sha256Hex(assertString(data, "crypt.hash", 1))
+		end,
+		hmac = function(data: string, key: string, _algo: string?): string
+			env.charge(50)
+			return hmacSha256Hex(assertString(data, "crypt.hmac", 1), assertString(key, "crypt.hmac", 2))
 		end,
 		encrypt = function(data: string, key: string, iv: string?, _mode: string?): (string, string)
 			env.charge(30)
@@ -970,6 +1055,10 @@ function executor.install(ctx: ExecutorContext)
 		clonefunction = clonefunctionFn,
 		hookfunction = hookfunctionFn,
 		replaceclosure = hookfunctionFn,
+		restorefunction = restorefunctionFn,
+		isexecutorclosure = isexecutorclosureFn,
+		checkclosure = isexecutorclosureFn,
+		isourclosure = isexecutorclosureFn,
 		hookmetamethod = function(obj: any, mm: string, fn: any): any
 			env.charge(20)
 			if type(fn) ~= "function" then
@@ -1015,6 +1104,27 @@ function executor.install(ctx: ExecutorContext)
 				end
 			end
 			return ""
+		end,
+		getscriptsource = function(scr: any): string
+			env.charge(10)
+			if env.isInstance(scr) then
+				local src = env.getInstanceProp(scr, "Source")
+				if type(src) == "string" then
+					return src
+				end
+			end
+			return ""
+		end,
+		getscriptfromfunction = function(fn: any): any
+			env.charge(10)
+			if type(fn) ~= "function" then
+				return nil
+			end
+			local fnEnv = ctx.rawGetfenv(fn)
+			if type(fnEnv) == "table" and fnEnv ~= ctx.hostEnv then
+				return fnEnv.script
+			end
+			return nil
 		end,
 		getscripthash = function(scr: any): string
 			env.charge(15)
@@ -1084,6 +1194,14 @@ function executor.install(ctx: ExecutorContext)
 			end
 			return nil
 		end,
+		setcallbackvalue = function(inst: any, prop: string, val: any)
+			env.charge(10)
+			if env.isInstance(inst) then
+				pcall(function()
+					(inst :: any)[prop] = val
+				end)
+			end
+		end,
 		getnamecallmethod = function(): string
 			env.charge(5)
 			return namecallMethod
@@ -1113,8 +1231,27 @@ function executor.install(ctx: ExecutorContext)
 				table.freeze(t)
 			end
 		end,
+		setmetatable = function(tbl: any, mt: any): any
+			local res = setmetatable(tbl, mt)
+			trackedMetatables[tbl] = mt
+			return res
+		end,
+		newproxy = function(withMeta: any): any
+			local u = newproxy(withMeta)
+			if withMeta == true then
+				trackedMetatables[u] = getmetatable(u)
+			end
+			return u
+		end,
 		getrawmetatable = function(obj: any): any
 			env.charge(10)
+			if env.isSandboxProxy(obj) then
+				return lockedProxyMeta
+			end
+			local tracked = trackedMetatables[obj]
+			if type(tracked) == "table" then
+				return tracked
+			end
 			if type(obj) ~= "table" then
 				return nil
 			end
@@ -1126,7 +1263,9 @@ function executor.install(ctx: ExecutorContext)
 			if type(obj) ~= "table" or table.isfrozen(obj) then
 				error("cannot modify metatable of protected or frozen object", 0)
 			end
-			return setmetatable(obj, mt)
+			local res = setmetatable(obj, mt)
+			trackedMetatables[obj] = mt
+			return res
 		end,
 
 		-- Network / Clipboard / Queue / FPS / Crypto / Compression / Drawing / Cache
@@ -1158,6 +1297,12 @@ function executor.install(ctx: ExecutorContext)
 			return fpsCap
 		end,
 		crypt = cryptLib,
+		hash = cryptLib.hash,
+		sha256 = function(data: string): string
+			env.charge(40)
+			return sha256Hex(assertString(data, "sha256", 1))
+		end,
+		hmac = cryptLib.hmac,
 		base64_encode = base64Encode,
 		base64_decode = base64Decode,
 		base64encode = base64Encode,

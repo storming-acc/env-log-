@@ -1863,6 +1863,13 @@ function sandbox.create(opts: SandboxOptions?)
 				sd.signals[sigName] = makeSignal(dtWaitCb)
 			end
 			sd.signals["Stepped"] = makeSignal(steppedWaitCb)
+			-- Built-in CoreScript listeners so RunService frame signals behave like a live Roblox client
+			for _, sigName in { "Heartbeat", "RenderStepped", "Stepped" } do
+				local sig = sd.signals[sigName]
+				if sig then
+					sig:Connect(function() end)
+				end
+			end
 			sd.methods = {
 				IsClient = function(): boolean return true end,
 				IsServer = function(): boolean return false end,
@@ -2333,6 +2340,7 @@ function sandbox.create(opts: SandboxOptions?)
 		setWaitHandler = setWaitHandler,
 		stepFrame = stepFrame,
 		isInstance = function(v: any): boolean return proxyTypes[v] == "Instance" end,
+		isSandboxProxy = function(v: any): boolean return proxyTypes[v] ~= nil end,
 		getInstanceProp = function(v: any, k: string): any
 			local d = instData[v]
 			return if d then d.props[k] else nil
