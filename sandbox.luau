@@ -2435,6 +2435,12 @@ function sandbox.create(opts: SandboxOptions?)
 			internalDepth -= 1
 			return obj
 		end,
+		setGameMethod = function(name: string, fn: any)
+			local gd = instData[game]
+			if gd and gd.methods then
+				gd.methods[name] = fn
+			end
+		end,
 		log = log,
 	}
 end

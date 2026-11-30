@@ -600,15 +600,64 @@ function executor.install(ctx: ExecutorContext)
 		}
 	end
 
-	-- Clipboard & FPS cap & namecall state
+	-- Clipboard, FPS cap, thread identity, namecall & protected GUI state
 	local clipboardData = ""
 	local fpsCap = 60
 	local namecallMethod = ""
+	local threadIdentity = 8
+	local protectedGuis: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 
 	local function setclipboardFn(text: string)
 		env.charge(15)
 		clipboardData = assertString(text, "setclipboard", 1)
 		env.ev("call", `setclipboard({escapeStr(clipboardData)})`)
+	end
+
+	local function httpGetFn(urlOrSelf: any, maybeUrl: any?): string
+		env.charge(50)
+		local url = if maybeUrl ~= nil and env.isInstance(urlOrSelf) then maybeUrl else urlOrSelf
+		env.ev("httpget", `HttpGet({escapeStr(tostring(url))})`)
+		return ""
+	end
+
+	local function httpPostFn(urlOrSelf: any, urlOrData: any, maybeData: any?): string
+		env.charge(50)
+		local url: any
+		local data: any
+		if maybeData ~= nil and env.isInstance(urlOrSelf) then
+			url = urlOrData
+			data = maybeData
+		else
+			url = urlOrSelf
+			data = urlOrData
+		end
+		env.ev("httppost", `HttpPost({escapeStr(tostring(url))}, {env.fmtval(data)})`)
+		return ""
+	end
+
+	local function protectguiFn(gui: any)
+		env.charge(10)
+		protectedGuis[gui] = true
+		env.ev("call", `protectgui({env.fmtval(gui)})`)
+	end
+
+	local function unprotectguiFn(gui: any)
+		env.charge(10)
+		protectedGuis[gui] = nil
+		env.ev("call", `unprotectgui({env.fmtval(gui)})`)
+	end
+
+	local function getThreadIdentityFn(): number
+		env.charge(5)
+		return threadIdentity
+	end
+
+	local function setThreadIdentityFn(id: number)
+		env.charge(5)
+		local n = tonumber(id)
+		if n then
+			threadIdentity = math.floor(n)
+		end
 	end
 
 	-- Crypt library
@@ -803,6 +852,12 @@ function executor.install(ctx: ExecutorContext)
 			env.charge(5)
 			return execName
 		end,
+		getthreadidentity = getThreadIdentityFn,
+		setthreadidentity = setThreadIdentityFn,
+		getidentity = getThreadIdentityFn,
+		setidentity = setThreadIdentityFn,
+		getthreadcontext = getThreadIdentityFn,
+		setthreadcontext = setThreadIdentityFn,
 
 		-- Environment & UI
 		getgenv = function(): { [string]: any }
@@ -813,7 +868,13 @@ function executor.install(ctx: ExecutorContext)
 			env.charge(5)
 			return renv
 		end,
+		getreg = function(): { any }
+			env.charge(10)
+			return { coroutine.running() }
+		end,
 		gethui = gethuiFn,
+		protectgui = protectguiFn,
+		unprotectgui = unprotectguiFn,
 		getcallingscript = function(): any
 			env.charge(5)
 			return env.script
@@ -984,6 +1045,45 @@ function executor.install(ctx: ExecutorContext)
 			env.charge(10)
 			return { env.script }
 		end,
+		getscripts = function(): { any }
+			env.charge(15)
+			local out: { any } = {}
+			for _, inst in env.getAllInstances() do
+				local cls = env.getInstanceClass(inst)
+				if cls == "LocalScript" or cls == "ModuleScript" or cls == "Script" then
+					table.insert(out, inst)
+				end
+			end
+			return out
+		end,
+		gethiddenproperty = function(inst: any, prop: string): (any, boolean)
+			env.charge(10)
+			if env.isInstance(inst) then
+				local v = env.getInstanceProp(inst, prop)
+				if v ~= nil then
+					return v, false
+				end
+				return (inst :: any)[prop], false
+			end
+			return nil, false
+		end,
+		sethiddenproperty = function(inst: any, prop: string, val: any): boolean
+			env.charge(10)
+			if env.isInstance(inst) then
+				local ok = pcall(function()
+					(inst :: any)[prop] = val
+				end)
+				return ok
+			end
+			return false
+		end,
+		getcallbackvalue = function(inst: any, prop: string): any
+			env.charge(10)
+			if env.isInstance(inst) then
+				return env.getInstanceProp(inst, prop)
+			end
+			return nil
+		end,
 		getnamecallmethod = function(): string
 			env.charge(5)
 			return namecallMethod
@@ -1033,6 +1133,10 @@ function executor.install(ctx: ExecutorContext)
 		request = requestFn,
 		http_request = requestFn,
 		http = { request = requestFn },
+		HttpGet = httpGetFn,
+		HttpGetAsync = httpGetFn,
+		HttpPost = httpPostFn,
+		HttpPostAsync = httpPostFn,
 		setclipboard = setclipboardFn,
 		toclipboard = setclipboardFn,
 		getclipboard = function(): string
@@ -1119,6 +1223,15 @@ function executor.install(ctx: ExecutorContext)
 			env.charge(5)
 			env.ev("call", "rconsoleclear()")
 		end,
+		rconsolecreate = function()
+			env.charge(5)
+			env.ev("call", "rconsolecreate()")
+		end,
+		rconsoledestroy = function()
+			env.charge(5)
+			env.ev("call", "rconsoledestroy()")
+		end,
+		rconsolesettitle = nil :: any,
 		consoleprint = nil :: any,
 		mouse1click = function() env.charge(5); env.ev("call", "mouse1click()") end,
 		mouse1press = function() env.charge(5); env.ev("call", "mouse1press()") end,
@@ -1140,6 +1253,7 @@ function executor.install(ctx: ExecutorContext)
 	execGlobals.getscriptfunction = execGlobals.getscriptclosure
 	execGlobals.queueonteleport = execGlobals.queue_on_teleport
 	execGlobals.consoleprint = execGlobals.rconsoleprint
+	execGlobals.rconsolesettitle = execGlobals.rconsolename
 
 	local baseDebug = base.debug :: { [string]: any }
 	local safeInfoFn = baseDebug.info
@@ -1202,6 +1316,17 @@ function executor.install(ctx: ExecutorContext)
 	for k, v in execGlobals do
 		base[k] = v
 	end
+
+	env.setGameMethod("HttpGetAsync", function(_self: any, url: string): string
+		env.charge(50)
+		env.ev("httpget", `game:HttpGetAsync({escapeStr(tostring(url))})`)
+		return ""
+	end)
+	env.setGameMethod("HttpPostAsync", function(_self: any, url: string, data: any): string
+		env.charge(50)
+		env.ev("httppost", `game:HttpPostAsync({escapeStr(tostring(url))}, {env.fmtval(data)})`)
+		return ""
+	end)
 end
 
 return executor
