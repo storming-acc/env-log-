@@ -91,6 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--log-unknown", action="store_true", help="Include unknown Instance property accesses in SUMMARY")
     ap.add_argument("--no-summary", action="store_true", help="Suppress SUMMARY output on stderr")
     ap.add_argument("--strict-exit", action="store_true", help="Exit with code 1 if the script throws a runtime error")
+    ap.add_argument("--executor", action="store_true", help="Enable opt-in Roblox executor (UNC) globals and in-memory virtual FS")
+    ap.add_argument("--executor-name", default="Wave", help="Executor name returned by identifyexecutor()/getexecutorname() when --executor is set (default: Wave)")
     return ap
 
 
@@ -135,6 +137,8 @@ def run_envlog(args: argparse.Namespace) -> int:
                     f"\ttrackUnknown = {'true' if (args.json or args.log_unknown) else 'false'},",
                     "\temitProtocol = true,",
                     f"\tmarker = {encode_luau_str(marker)},",
+                    f"\texecutor = {'true' if args.executor else 'false'},",
+                    f"\texecutorName = {encode_luau_str(args.executor_name)},",
                     "}",
                     "",
                 ]

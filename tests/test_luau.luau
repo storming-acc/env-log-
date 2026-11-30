@@ -602,6 +602,140 @@ do
 		]],
 	})
 	check(r7.ok and r7.runtimeError == nil, `runTarget Roblox fidelity failed: {tostring(r7.runtimeError)}`)
+
+	-- Default mode keeps executor globals nil
+	local rNoExec = runTarget({
+		source = [[
+			assert(getgenv == nil and getrenv == nil and gethui == nil)
+			assert(writefile == nil and readfile == nil and identifyexecutor == nil and getexecutorname == nil)
+			assert(crypt == nil and Drawing == nil and request == nil and cloneref == nil)
+			print("vanilla")
+		]],
+	})
+	check(rNoExec.ok and rNoExec.rawPrints[1] == "vanilla", `default vanilla mode leaked executor globals: {tostring(rNoExec.runtimeError)}`)
+
+	-- Opt-in executor mode
+	local rExec = runTarget({
+		executor = true,
+		source = [[
+			local name, ver = identifyexecutor()
+			assert(name == "Wave" and ver == "1.0" and getexecutorname() == "Wave" and getexecutorversion() == "1.0")
+
+			-- Virtual FS isolation & lifecycle
+			makefolder("workspace_dir")
+			assert(isfolder("workspace_dir") and not isfile("workspace_dir"))
+			writefile("workspace_dir/a.txt", "hello")
+			assert(isfile("workspace_dir/a.txt") and readfile("workspace_dir/a.txt") == "hello")
+			appendfile("workspace_dir/a.txt", " world")
+			assert(readfile("workspace_dir/a.txt") == "hello world")
+			writefile("./workspace_dir/mod.luau", "return 21 * 2")
+			assert(dofile("workspace_dir/mod.luau") == 42)
+			local listed = listfiles("workspace_dir")
+			assert(#listed == 2 and listed[1] == "workspace_dir/a.txt" and listed[2] == "workspace_dir/mod.luau")
+			assert(not pcall(makefolder, "workspace_dir/a.txt"))
+			-- Path traversal resolves strictly inside in-memory virtual FS
+			writefile("../../etc/passwd", "virtual-only")
+			assert(readfile("etc/passwd") == "virtual-only")
+			delfile("workspace_dir/a.txt")
+			assert(not isfile("workspace_dir/a.txt"))
+			delfolder("workspace_dir")
+			assert(not isfolder("workspace_dir") and not isfile("workspace_dir/mod.luau"))
+			assert(string.sub(getcustomasset("img.png"), 1, 11) == "rbxasset://")
+
+			-- Env, gethui, cloneref, connections, closures
+			assert(getgenv() == _G)
+			assert(getrenv() ~= getgenv() and getrenv().game == game and getrenv().writefile == nil)
+			local gui = Instance.new("ScreenGui")
+			gui.Parent = gethui()
+			assert(gethui():IsA("Folder") and gethui().Parent == game:GetService("CoreGui"))
+
+			local p = Instance.new("Part")
+			local cp = cloneref(p)
+			assert(cp ~= p and compareinstances(cp, p))
+			cp.Name = "Cloned"
+			assert(p.Name == "Cloned")
+
+			local allInst = getinstances()
+			assert(#allInst > 0)
+			local nilPart = Instance.new("Part")
+			local foundNil = false
+			for _, v in getnilinstances() do
+				if v == nilPart then foundNil = true break end
+			end
+			assert(foundNil)
+
+			local be = Instance.new("BindableEvent")
+			local fires = 0
+			be.Event:Connect(function(x) fires += x end)
+			local conns = getconnections(be.Event)
+			assert(#conns == 1 and conns[1].Enabled == true)
+			conns[1]:Disable()
+			assert(conns[1].Enabled == false)
+			be:Fire(10)
+			assert(fires == 0)
+			conns[1]:Enable()
+			assert(conns[1].Enabled == true)
+			firesignal(be.Event, 5)
+			assert(fires == 5)
+			conns[1]:Disconnect()
+			assert(#getconnections(be.Event) == 0)
+
+			local function lfn(x) return x + 1 end
+			assert(islclosure(lfn) and not iscclosure(lfn))
+			local cfn = newcclosure(lfn)
+			assert(iscclosure(cfn) and not islclosure(cfn) and cfn(4) == 5)
+			assert(debug.info(cfn, "s") == "[C]")
+			local cl = clonefunction(lfn)
+			assert(cl ~= lfn and islclosure(cl) and cl(9) == 10)
+			assert(checkcaller() == true)
+
+			local hookedOrig = hookfunction(request, function(req)
+				return { Success = true, StatusCode = 418, Body = req.Url }
+			end)
+			assert(request({ Url = "https://x" }).StatusCode == 418)
+			assert(hookedOrig({ Url = "https://x" }).StatusCode == 200)
+
+			-- Crypt, SHA-256, LZ4, Drawing, cache, clipboard, debug.getinfo isolation
+			assert(crypt.base64encode("hello!") == "aGVsbG8h")
+			assert(crypt.base64decode("aGVsbG8h") == "hello!")
+			assert(crypt.hash("abc", "sha256") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+			local enc, iv = crypt.encrypt("secret message", "mykey")
+			assert(crypt.decrypt(enc, "mykey", iv) == "secret message")
+			local big = string.rep("LuaU-LZ4-", 10)
+			assert(lz4decompress(lz4compress(big)) == big)
+			assert(lz4decompress(lz4compress("")) == "")
+
+			local sq = Drawing.new("Square")
+			assert(isrenderobj(sq))
+			sq.Visible = true
+			assert(getrenderproperty(sq, "Visible") == true)
+			setrenderproperty(sq, "Visible", false)
+			assert(sq.Visible == false)
+			cleardrawcache()
+			assert(not isrenderobj(sq))
+
+			assert(cache.iscached(p) == true)
+			cache.invalidate(p)
+			assert(cache.iscached(p) == false)
+
+			setclipboard("copied")
+			assert(getclipboard() == "copied")
+			assert(debug.getinfo(print).what == "C" and debug.getinfo(lfn).what == "Lua")
+			assert(string.find(debug.traceback("x"), "executor.luau", 1, true) == nil)
+			print("exec_ok")
+		]],
+	})
+	check(rExec.ok and rExec.rawPrints[1] == "exec_ok", `executor mode failed: {tostring(rExec.runtimeError)}`)
+
+	-- Custom executor name
+	local rCustomExec = runTarget({
+		executor = true,
+		executorName = "Synapse X",
+		source = [[
+			assert(identifyexecutor() == "Synapse X" and getexecutorname() == "Synapse X")
+		]],
+	})
+	check(rCustomExec.ok and rCustomExec.runtimeError == nil, `custom executor name failed: {tostring(rCustomExec.runtimeError)}`)
 end
 
 print(`ALL LUAU TESTS PASSED ({passed} checks)`)

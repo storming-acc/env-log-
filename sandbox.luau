@@ -215,6 +215,8 @@ function sandbox.create(opts: SandboxOptions?)
 
 	local labels: { [any]: string } = setmetatable({}, { __mode = "k" }) :: any
 	local labelCount: { [string]: number } = {}
+	local allInstances: { any } = setmetatable({}, { __mode = "v" }) :: any
+	local allInstanceCount = 0
 
 	local function classTag(cls: string): string
 		local clean = (string.gsub(cls or "obj", "[^%w_]", "_"))
@@ -538,6 +540,7 @@ function sandbox.create(opts: SandboxOptions?)
 		local mt = getmetatable(u) :: { [string]: any }
 		local cd = {
 			Connected = true,
+			Enabled = true,
 			fn = fn,
 			once = once,
 			signal = sig,
@@ -642,7 +645,7 @@ function sandbox.create(opts: SandboxOptions?)
 		local snapshot = table.clone(sd.listeners)
 		for _, conn in snapshot do
 			local cd = connData[conn]
-			if cd and cd.Connected then
+			if cd and cd.Connected and cd.Enabled ~= false then
 				if cd.once then
 					conn:Disconnect()
 				end
@@ -1621,6 +1624,8 @@ function sandbox.create(opts: SandboxOptions?)
 		if not silent then
 			ev("create", `local {nm} = Instance.new({escapeString(className)})`)
 		end
+		allInstanceCount += 1
+		allInstances[allInstanceCount] = u
 		return u
 	end
 
@@ -2335,6 +2340,100 @@ function sandbox.create(opts: SandboxOptions?)
 		getInstanceClass = function(v: any): string?
 			local d = instData[v]
 			return if d then d.className else nil
+		end,
+		cloneRef = function(inst: any): any
+			local d = instData[inst]
+			if not d then
+				error("invalid argument #1 to 'cloneref' (Instance expected)", 0)
+			end
+			local u = newproxy(true)
+			local mt = getmetatable(u) :: { [string]: any }
+			for mk, mv in instMt do
+				mt[mk] = mv
+			end
+			proxyTypes[u] = "Instance"
+			instData[u] = d
+			labels[u] = labels[inst]
+			return u
+		end,
+		isSameInstance = function(a: any, b: any): boolean
+			local da = instData[a]
+			return da ~= nil and da == instData[b]
+		end,
+		getAllInstances = function(): { any }
+			local out: { any } = {}
+			for _, inst in allInstances do
+				if inst ~= nil and instData[inst] then
+					table.insert(out, inst)
+				end
+			end
+			return out
+		end,
+		getSignalConnections = function(sig: any): { any }
+			local sd = signalData[sig]
+			if not sd then
+				return {}
+			end
+			local out: { any } = {}
+			for _, conn in table.clone(sd.listeners) do
+				local cd = connData[conn]
+				if cd and cd.Connected then
+					local wrapper: { [string]: any }
+					wrapper = {
+						Enabled = cd.Enabled ~= false,
+						ForeignState = false,
+						LuaConnection = true,
+						Function = cd.fn,
+						Thread = nil,
+						Fire = function(_self: any, ...: any)
+							cd.fn(...)
+						end,
+						Defer = function(_self: any, ...: any)
+							cd.fn(...)
+						end,
+						Disconnect = function(_self: any)
+							wrapper.Enabled = false
+							conn:Disconnect()
+						end,
+						Disable = function(_self: any)
+							cd.Enabled = false
+							wrapper.Enabled = false
+						end,
+						Enable = function(_self: any)
+							cd.Enabled = true
+							wrapper.Enabled = true
+						end,
+					}
+					table.insert(out, wrapper)
+				end
+			end
+			return out
+		end,
+		fireSignal = fireSignal,
+		getSignal = function(inst: any, sigName: string): any
+			local d = instData[inst]
+			if not d then
+				return nil
+			end
+			return d.signals[sigName]
+		end,
+		getServiceInternal = function(name: string): any
+			internalDepth += 1
+			local wasSetup = setupPhase
+			setupPhase = true
+			local svc = getService(name)
+			setupPhase = wasSetup
+			internalDepth -= 1
+			return svc
+		end,
+		newInstanceInternal = function(cls: string, customLabel: string?): any
+			internalDepth += 1
+			local wasSetup = setupPhase
+			setupPhase = true
+			local obj = newInstance(cls, true, customLabel)
+			setupPhase = wasSetup
+			internalDepth -= 1
+			return obj
 		end,
 		log = log,
 	}

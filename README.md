@@ -46,6 +46,8 @@ LUAU_EXECUTABLE=/path/to/luau python3 envlog.py script.luau
 - `--log-unknown`: Include unknown `Instance` property accesses in `SUMMARY`
 - `--no-summary`: Suppress `SUMMARY` on stderr
 - `--strict-exit`: Exit with status `1` if the script throws a runtime error
+- `--executor`: Enable opt-in Roblox executor (UNC) globals (`getgenv`, `getrenv`, `gethui`, `cloneref`, `crypt`, `Drawing`, `request`, in-memory virtual FS, etc.)
+- `--executor-name NAME`: Executor name returned by `identifyexecutor()` / `getexecutorname()` when `--executor` is set (default `"Wave"`)
 
 ## Example
 
@@ -118,6 +120,7 @@ SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
 - `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
 - `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
+- `executor.luau` — Opt-in virtual executor (UNC) globals and in-memory filesystem
 - `enums.luau` — Canonical Roblox `Enum` value tables and deprecated item aliases
 - `mock.luau` — Roblox DataType math, locked proxies, and pseudo-source formatters
 - `defaults.luau` — Roblox class hierarchy (`SUPERCLASS`), creatability, and default property builders
@@ -139,7 +142,7 @@ allocation limit (`--max-instances`), and a wall-clock timeout (`--timeout`).
 
 ```bash
 # Type-check all Luau modules in strict mode
-luau-analyze --mode=strict json.luau mock.luau enums.luau defaults.luau sandbox.luau run_target.luau tests/test_luau.luau
+luau-analyze --mode=strict json.luau mock.luau enums.luau defaults.luau sandbox.luau executor.luau run_target.luau tests/test_luau.luau
 
 # Run Luau unit tests directly
 luau tests/test_luau.luau

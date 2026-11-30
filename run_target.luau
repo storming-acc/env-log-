@@ -5,6 +5,7 @@
 local sandbox = require("./sandbox")
 local defaults = require("./defaults")
 local json = require("./json")
+local executor = require("./executor")
 
 export type RunOptions = {
 	source: string,
@@ -15,6 +16,8 @@ export type RunOptions = {
 	trackUnknown: boolean?,
 	emitProtocol: boolean?,
 	marker: string?,
+	executor: boolean?,
+	executorName: string?,
 }
 
 export type RunResult = {
@@ -199,6 +202,7 @@ local function runTarget(opts: RunOptions): RunResult
 	addHostSource(env.Vector3.new)
 	addHostSource(defaults.getSuperclass)
 	addHostSource(json.encode)
+	addHostSource(executor.install)
 
 	local function isEntrySource(src: any): boolean
 		if type(src) ~= "string" then
@@ -221,6 +225,7 @@ local function runTarget(opts: RunOptions): RunResult
 			or string.match(src, "[/\\]?defaults%.luau$") ~= nil
 			or string.match(src, "[/\\]?enums%.luau$") ~= nil
 			or string.match(src, "[/\\]?json%.luau$") ~= nil
+			or string.match(src, "[/\\]?executor%.luau$") ~= nil
 	end
 
 	local runBodyFn: any = nil
@@ -684,6 +689,25 @@ local function runTarget(opts: RunOptions): RunResult
 		base[k] = v
 	end
 	base._G = base
+
+	if opts.executor then
+		local renv: { [string]: any } = table.clone(base)
+		renv._G = renv
+		allowedEnvs[renv] = true
+		executor.install({
+			env = env,
+			base = base,
+			renv = renv,
+			allowedEnvs = allowedEnvs,
+			hostEnv = hostEnv,
+			rawDebugInfo = rawDebugInfo,
+			rawGetfenv = rawGetfenv,
+			rawSetfenv = rawSetfenv,
+			safeLoadstring = safeLoadstring,
+			isHostFunc = isHostFunc,
+			executorName = opts.executorName,
+		})
+	end
 
 	if not rawLoadstring then
 		local msg = "loadstring is unavailable in this Luau runtime"

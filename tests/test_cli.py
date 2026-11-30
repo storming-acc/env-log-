@@ -236,6 +236,36 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0)
         self.assertEqual(res.stdout.decode("utf-8"), "18\t664\n")
 
+    def test_executor_mode_opt_in_and_virtual_fs(self) -> None:
+        vanilla = run_cli(
+            ["-", "--raw", "--no-summary"],
+            stdin_bytes=b"print(writefile == nil, getgenv == nil, identifyexecutor == nil)\n",
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(vanilla.returncode, 0)
+        self.assertEqual(vanilla.stdout.decode("utf-8"), "true\ttrue\ttrue\n")
+
+        exec_script = (
+            b'writefile("dir/cfg.txt", "abc")\n'
+            b'local g = Instance.new("ScreenGui")\n'
+            b"g.Parent = gethui()\n"
+            b'print(identifyexecutor(), getexecutorname(), readfile("dir/cfg.txt"), isfolder("dir"))\n'
+        )
+        res = run_cli(["-", "--executor", "--no-summary"], stdin_bytes=exec_script, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        stdout = res.stdout.decode("utf-8")
+        self.assertIn('writefile("dir/cfg.txt", "abc")', stdout)
+        self.assertIn("screenGui.Parent = gethui()", stdout)
+        self.assertIn('print("Wave", "Wave", "abc", true)', stdout)
+
+        custom = run_cli(
+            ["-", "--executor", "--executor-name", "Synapse X", "--raw", "--no-summary"],
+            stdin_bytes=b"print(identifyexecutor())\n",
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(custom.returncode, 0)
+        self.assertEqual(custom.stdout.decode("utf-8"), "Synapse X\t1.0\n")
+
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
         self.assertEqual(run_cli(["-", "--timeout", "-1"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)
