@@ -196,6 +196,15 @@ class EnvlogCliTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0)
             self.assertEqual(res.stdout.decode("utf-8"), f"o{opt}\n")
 
+    def test_top_level_return_event(self) -> None:
+        res = run_cli(["-", "--no-summary"], stdin_bytes=b'print("msg")\nreturn "msg", 7\n', luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout.decode("utf-8"), 'print("msg")\nreturn "msg", 7\n')
+
+        res_filt = run_cli(["-", "--filter", "return", "--no-summary"], stdin_bytes=b'print("msg")\nreturn "msg"\n', luau_bin=self.luau_bin)
+        self.assertEqual(res_filt.returncode, 0)
+        self.assertEqual(res_filt.stdout.decode("utf-8"), 'return "msg"\n')
+
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
         self.assertEqual(run_cli(["-", "--timeout", "-1"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)

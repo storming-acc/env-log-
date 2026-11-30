@@ -41,7 +41,7 @@ LUAU_EXECUTABLE=/path/to/luau python3 envlog.py script.luau
 - `-O, --opt {0,1,2}`: Luau compiler optimization level (default `1`)
 - `--json`: Emit structured JSON (`events`, `raw_prints`, `summary`, errors) to stdout
 - `--raw`: Emit only raw `print`/`warn` output to stdout
-- `--filter KINDS`: Comma-separated event kinds (`create,set,call,getservice,get,httpget,httppost,print,warn`)
+- `--filter KINDS`: Comma-separated event kinds (`create,set,call,getservice,get,httpget,httppost,print,warn,return`)
 - `--log-reads`: Also log `Instance` property reads
 - `--log-unknown`: Include unknown `Instance` property accesses in `SUMMARY`
 - `--no-summary`: Suppress `SUMMARY` on stderr

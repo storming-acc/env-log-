@@ -501,12 +501,19 @@ local function runTarget(opts: RunOptions): RunResult
 		}
 	end
 
-	local targetMain = fn :: () -> ()
+	local targetMain = fn :: () -> ...any
 	rawSetfenv(targetMain, base)
 	env.beginExecution()
 
 	local function runBody()
-		targetMain()
+		local results = table.pack(targetMain())
+		if results.n > 0 then
+			local parts = table.create(results.n)
+			for i = 1, results.n do
+				parts[i] = env.fmtval(results[i])
+			end
+			env.ev("return", "return " .. table.concat(parts, ", "))
+		end
 		-- Drain deferred and bounded delayed tasks queued during execution
 		drainTasks(nil, 256)
 	end

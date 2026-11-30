@@ -472,6 +472,16 @@ do
 		source = 'error("boom")',
 	})
 	check(not r4.ok and r4.runtimeError ~= nil and string.find(r4.runtimeError :: string, "boom") ~= nil, "runTarget reports runtimeError")
+
+	-- Top-level return value logging
+	local r5 = runTarget({
+		source = 'print("hi")\nreturn "ok", 42, nil',
+	})
+	check(r5.ok and #r5.events == 2 and r5.events[2].kind == "return" and r5.events[2].text == 'return "ok", 42, nil', "runTarget logs top-level return")
+	local r6 = runTarget({
+		source = "return",
+	})
+	check(r6.ok and #r6.events == 0, "empty return logs no return event")
 end
 
 print(`ALL LUAU TESTS PASSED ({passed} checks)`)
