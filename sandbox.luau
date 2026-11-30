@@ -180,6 +180,8 @@ function sandbox.create(opts: SandboxOptions?)
 	local setupPhase = true
 	local signalDepth = 0
 	local internalDepth = 0
+	local waitHandler: ((dt: number) -> (number, number))? = nil
+	local runServiceObj: any = nil
 
 	local log = {
 		events = {} :: { LogEvent },
@@ -582,7 +584,7 @@ function sandbox.create(opts: SandboxOptions?)
 		return u
 	end
 
-	local function makeSignal(): any
+	local function makeSignal(onWaitFn: (() -> ...any)?): any
 		local u = newproxy(true)
 		local mt = getmetatable(u) :: { [string]: any }
 		local sd = { listeners = {} :: { any } }
@@ -609,8 +611,11 @@ function sandbox.create(opts: SandboxOptions?)
 					return connectImpl(fn, true)
 				end
 			elseif k == "Wait" then
-				return function(): nil
+				return function(): ...any
 					charge(15)
+					if onWaitFn then
+						return onWaitFn()
+					end
 					return nil
 				end
 			end
@@ -720,7 +725,7 @@ function sandbox.create(opts: SandboxOptions?)
 	-- ========================================================================
 	-- Instance system
 	-- ========================================================================
-	local newInstance: (className: string, silent: boolean?) -> any
+	local newInstance: (className: string, silent: boolean?, customLabel: string?) -> any
 	local getService: (name: string) -> any
 	local game: any
 
@@ -1579,7 +1584,7 @@ function sandbox.create(opts: SandboxOptions?)
 		__metatable = "The metatable is locked",
 	}
 
-	newInstance = function(className: string, silent: boolean?): any
+	newInstance = function(className: string, silent: boolean?, customLabel: string?): any
 		if not setupPhase and internalDepth == 0 then
 			instancesCreated += 1
 			log.instancesCreated = instancesCreated
@@ -1610,7 +1615,10 @@ function sandbox.create(opts: SandboxOptions?)
 			methods = nil,
 			destroyed = false,
 		}
-		local nm = newLabel(u, className)
+		local nm = if customLabel then customLabel else newLabel(u, className)
+		if customLabel then
+			labels[u] = customLabel
+		end
 		if not silent then
 			ev("create", `local {nm} = Instance.new({escapeString(className)})`)
 		end
@@ -1727,22 +1735,39 @@ function sandbox.create(opts: SandboxOptions?)
 		local sd = instData[s]
 
 		if name == "Players" then
-			local lp = newInstance("Player", true)
-			labels[lp] = "localPlayer"
+			local lp = newInstance("Player", true, "localPlayer")
 			local lpd = instData[lp]
 			lpd.props.Name = "LocalPlayer"
 			lpd.props.DisplayName = "LocalPlayer"
 			lpd.props.UserId = 1
 			setParentInternal(lp, s, true)
-			local pg = newInstance("PlayerGui", true)
+			local pg = newInstance("PlayerGui", true, "localPlayer.PlayerGui")
 			instData[pg].props.Name = "PlayerGui"
 			setParentInternal(pg, lp, true)
-			local bp = newInstance("Backpack", true)
+			local bp = newInstance("Backpack", true, "localPlayer.Backpack")
 			instData[bp].props.Name = "Backpack"
 			setParentInternal(bp, lp, true)
-			local ps = newInstance("PlayerScripts", true)
+			local ps = newInstance("PlayerScripts", true, "localPlayer.PlayerScripts")
 			instData[ps].props.Name = "PlayerScripts"
 			setParentInternal(ps, lp, true)
+			local char = newInstance("Model", true, "localPlayer.Character")
+			local charD = instData[char]
+			charD.props.Name = "LocalPlayer"
+			local hrp = newInstance("Part", true, "localPlayer.Character.HumanoidRootPart")
+			instData[hrp].props.Name = "HumanoidRootPart"
+			setParentInternal(hrp, char, true)
+			local head = newInstance("Part", true, "localPlayer.Character.Head")
+			instData[head].props.Name = "Head"
+			instData[head].props.Size = M.Vector3.new(2, 1, 1)
+			instData[head].props.Position = M.Vector3.new(0, 1.5, 0)
+			instData[head].props.CFrame = M.CFrame.new(0, 1.5, 0)
+			setParentInternal(head, char, true)
+			local hum = newInstance("Humanoid", true, "localPlayer.Character.Humanoid")
+			instData[hum].props.Name = "Humanoid"
+			setParentInternal(hum, char, true)
+			charD.props.PrimaryPart = hrp
+			setParentInternal(char, workspaceObj, true)
+			lpd.props.Character = char
 			sd.props.LocalPlayer = lp
 			sd.methods = {
 				GetPlayers = function(): { any }
@@ -1803,6 +1828,25 @@ function sandbox.create(opts: SandboxOptions?)
 				end,
 			}
 		elseif name == "RunService" then
+			runServiceObj = s
+			local function dtWaitCb(): ...any
+				if waitHandler then
+					local actualDt, _elapsed = waitHandler(1 / 60)
+					return actualDt
+				end
+				return 1 / 60
+			end
+			local function steppedWaitCb(): ...any
+				if waitHandler then
+					local actualDt, elapsed = waitHandler(1 / 60)
+					return elapsed, actualDt
+				end
+				return 1 / 60, 1 / 60
+			end
+			for _, sigName in { "Heartbeat", "RenderStepped", "PreRender", "PreAnimation", "PreSimulation", "PostSimulation" } do
+				sd.signals[sigName] = makeSignal(dtWaitCb)
+			end
+			sd.signals["Stepped"] = makeSignal(steppedWaitCb)
 			sd.methods = {
 				IsClient = function(): boolean return true end,
 				IsServer = function(): boolean return false end,
@@ -1852,6 +1896,27 @@ function sandbox.create(opts: SandboxOptions?)
 					return (string.gsub(tostring(str), "([^%w%-_.~])", function(c: string): string
 						return string.format("%%%02X", string.byte(c))
 					end))
+				end,
+				GetAsync = function(_self: any, url: string): string
+					charge(50)
+					ev("httpget", `{labels[s]}:GetAsync({escapeString(tostring(url))})`)
+					return ""
+				end,
+				PostAsync = function(_self: any, url: string, data: any): string
+					charge(50)
+					ev("httppost", `{labels[s]}:PostAsync({escapeString(tostring(url))}, {fmtval(data)})`)
+					return ""
+				end,
+				RequestAsync = function(_self: any, reqOpts: any): { [string]: any }
+					charge(50)
+					ev("call", `{labels[s]}:RequestAsync({fmtval(reqOpts)})`)
+					return {
+						Success = true,
+						StatusCode = 200,
+						StatusMessage = "OK",
+						Headers = {},
+						Body = "",
+					}
 				end,
 			}
 		elseif name == "TweenService" then
@@ -1994,6 +2059,82 @@ function sandbox.create(opts: SandboxOptions?)
 				GetEventsOfClass = function(): { any } return {} end,
 				GetClass = function(): any return nil end,
 			}
+		elseif name == "StarterGui" then
+			local coreGuiState: { [string]: boolean } = {}
+			sd.methods = {
+				SetCore = function(_self: any, coreName: string, val: any)
+					charge(15)
+					ev("call", `{labels[s]}:SetCore({escapeString(tostring(coreName))}, {fmtval(val)})`)
+				end,
+				SetCoreGuiEnabled = function(_self: any, coreType: any, enabled: boolean)
+					charge(15)
+					coreGuiState[tostring(coreType)] = enabled == true
+					ev("call", `{labels[s]}:SetCoreGuiEnabled({fmtval(coreType)}, {tostring(enabled == true)})`)
+				end,
+				GetCoreGuiEnabled = function(_self: any, coreType: any): boolean
+					charge(10)
+					local v = coreGuiState[tostring(coreType)]
+					return if v == nil then true else v
+				end,
+			}
+		elseif name == "SoundService" then
+			sd.methods = {
+				PlayLocalSound = function(_self: any, sound: any)
+					charge(15)
+					ev("call", `{labels[s]}:PlayLocalSound({fmtval(sound)})`)
+				end,
+			}
+		elseif name == "TeleportService" then
+			sd.methods = {
+				Teleport = function(_self: any, placeId: any, ...: any)
+					charge(20)
+					if select("#", ...) > 0 then
+						ev("call", `{labels[s]}:Teleport({fmtval(placeId)}, {fmtArgs(...)})`)
+					else
+						ev("call", `{labels[s]}:Teleport({fmtval(placeId)})`)
+					end
+				end,
+				TeleportToPlaceInstance = function(_self: any, placeId: any, instanceId: any, ...: any)
+					charge(20)
+					if select("#", ...) > 0 then
+						ev("call", `{labels[s]}:TeleportToPlaceInstance({fmtval(placeId)}, {fmtval(instanceId)}, {fmtArgs(...)})`)
+					else
+						ev("call", `{labels[s]}:TeleportToPlaceInstance({fmtval(placeId)}, {fmtval(instanceId)})`)
+					end
+				end,
+			}
+		elseif name == "MarketplaceService" then
+			sd.methods = {
+				UserOwnsGamePassAsync = function(_self: any, userId: any, gamePassId: any): boolean
+					charge(20)
+					ev("call", `{labels[s]}:UserOwnsGamePassAsync({fmtval(userId)}, {fmtval(gamePassId)})`)
+					return false
+				end,
+				GetProductInfo = function(_self: any, assetId: any, ...: any): { [string]: any }
+					charge(20)
+					if select("#", ...) > 0 then
+						ev("call", `{labels[s]}:GetProductInfo({fmtval(assetId)}, {fmtArgs(...)})`)
+					else
+						ev("call", `{labels[s]}:GetProductInfo({fmtval(assetId)})`)
+					end
+					return {
+						Name = "Asset",
+						Description = "",
+						AssetId = tonumber(assetId) or 0,
+						ProductId = 0,
+						PriceInRobux = 0,
+						IsForSale = false,
+					}
+				end,
+				PromptGamePassPurchase = function(_self: any, player: any, gamePassId: any)
+					charge(15)
+					ev("call", `{labels[s]}:PromptGamePassPurchase({fmtval(player)}, {fmtval(gamePassId)})`)
+				end,
+				PromptProductPurchase = function(_self: any, player: any, productId: any)
+					charge(15)
+					ev("call", `{labels[s]}:PromptProductPurchase({fmtval(player)}, {fmtval(productId)})`)
+				end,
+			}
 		end
 
 		internalDepth -= 1
@@ -2102,6 +2243,28 @@ function sandbox.create(opts: SandboxOptions?)
 	local function endExecution()
 	end
 
+	local function setWaitHandler(fn: ((dt: number) -> (number, number))?)
+		waitHandler = fn
+	end
+
+	local function stepFrame(dt: number, elapsed: number)
+		if not runServiceObj then
+			return
+		end
+		local rsd = instData[runServiceObj]
+		if not rsd then
+			return
+		end
+		local sigs = rsd.signals
+		fireSignal(sigs.PreRender, dt)
+		fireSignal(sigs.RenderStepped, dt)
+		fireSignal(sigs.Stepped, elapsed, dt)
+		fireSignal(sigs.PreAnimation, dt)
+		fireSignal(sigs.PreSimulation, dt)
+		fireSignal(sigs.Heartbeat, dt)
+		fireSignal(sigs.PostSimulation, dt)
+	end
+
 	return {
 		SecurityCapabilities = SecurityCapabilities,
 		game = game,
@@ -2145,6 +2308,8 @@ function sandbox.create(opts: SandboxOptions?)
 		charge = charge,
 		beginExecution = beginExecution,
 		endExecution = endExecution,
+		setWaitHandler = setWaitHandler,
+		stepFrame = stepFrame,
 		isInstance = function(v: any): boolean return proxyTypes[v] == "Instance" end,
 		getInstanceProp = function(v: any, k: string): any
 			local d = instData[v]

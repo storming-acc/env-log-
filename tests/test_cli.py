@@ -126,6 +126,9 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertIn("create", kinds)
         self.assertIn("print", kinds)
         self.assertEqual(data["raw_prints"], ["ok"])
+        self.assertIsInstance(data["summary"]["classes"], dict)
+        self.assertIsInstance(data["summary"]["services"], dict)
+        self.assertEqual(data["summary"]["services"], {})
         self.assertEqual(data["summary"]["unknown"].get("Part.DoesNotExistAtAll"), 1)
 
     def test_log_unknown_in_summary(self) -> None:
@@ -192,6 +195,32 @@ class EnvlogCliTests(unittest.TestCase):
             res = run_cli(["-", "-O", opt, "--raw", "--no-summary"], stdin_bytes=b'print("o' + opt.encode() + b'")\n', luau_bin=self.luau_bin)
             self.assertEqual(res.returncode, 0)
             self.assertEqual(res.stdout.decode("utf-8"), f"o{opt}\n")
+
+    def test_top_level_return_event(self) -> None:
+        res = run_cli(["-", "--no-summary"], stdin_bytes=b'print("msg")\nreturn "msg", 7\n', luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout.decode("utf-8"), 'print("msg")\nreturn "msg", 7\n')
+
+        res_filt = run_cli(["-", "--filter", "return", "--no-summary"], stdin_bytes=b'print("msg")\nreturn "msg"\n', luau_bin=self.luau_bin)
+        self.assertEqual(res_filt.returncode, 0)
+        self.assertEqual(res_filt.stdout.decode("utf-8"), 'return "msg"\n')
+
+    def test_debug_isolation_and_runservice_step(self) -> None:
+        snippet = (
+            b'print(debug.info(print, "s"))\n'
+            b'print(debug.traceback("tb"))\n'
+            b'local rs = game:GetService("RunService")\n'
+            b"local dt = rs.Heartbeat:Wait()\n"
+            b"print(dt > 0)\n"
+        )
+        res = run_cli(["-", "--raw", "--no-summary"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        out = res.stdout.decode("utf-8")
+        self.assertIn("[C]\n", out)
+        self.assertIn("tb\nstdin:2\n", out)
+        self.assertNotIn("run_target.luau", out)
+        self.assertNotIn("sandbox.luau", out)
+        self.assertTrue(out.rstrip().endswith("true"))
 
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
