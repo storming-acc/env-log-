@@ -82,7 +82,7 @@ class EnvlogCliTests(unittest.TestCase):
             "part.Parent = workspace\n"
             'print("Part", 10)\n',
         )
-        self.assertIn("SUMMARY\tevents=5\tops=655\tinstances=1", stderr)
+        self.assertIn("SUMMARY\tevents=5\tops=665\tinstances=1", stderr)
         self.assertIn("service:Players=1", stderr)
 
     def test_file_input_raw_and_filter_and_no_summary(self) -> None:
@@ -221,6 +221,106 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertNotIn("run_target.luau", out)
         self.assertNotIn("sandbox.luau", out)
         self.assertTrue(out.rstrip().endswith("true"))
+
+    def test_roblox_fidelity_guards_and_enums(self) -> None:
+        snippet = (
+            b'assert(getmetatable("") == "The metatable is locked")\n'
+            b'assert(RaycastParams.new().FilterType == Enum.RaycastFilterType.Exclude)\n'
+            b'assert(game.PlaceId > 0 and game:IsLoaded())\n'
+            b'assert(not pcall(function() return Instance.new("NotAClass") end))\n'
+            b'assert(not pcall(function() return game:GetService("NotAService") end))\n'
+            b'assert(not pcall(function() return game:FindService("NotAService") end))\n'
+            b'assert(game:FindService("Part") == nil)\n'
+            b'assert(game:FindService("SoundService") ~= nil)\n'
+            b'print(Enum.Font.GothamMedium.Value, #Enum:GetEnums())\n'
+        )
+        res = run_cli(["-", "--raw", "--no-summary"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout.decode("utf-8"), "18\t664\n")
+
+    def test_strict_members_flag(self) -> None:
+        res_default = run_cli(
+            ["-", "--raw", "--no-summary"],
+            stdin_bytes=b'local p = Instance.new("Part")\nprint(p.NoSuchMember)\n',
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(res_default.returncode, 0)
+        self.assertEqual(res_default.stdout.decode("utf-8"), "nil\n")
+
+        res_strict = run_cli(
+            ["-", "--strict-members", "--strict-exit", "--no-summary"],
+            stdin_bytes=b'local p = Instance.new("Part")\nprint(p.NoSuchMember)\n',
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(res_strict.returncode, 1)
+        self.assertIn('NoSuchMember is not a valid member of Part "Part"', res_strict.stderr.decode("utf-8"))
+
+    def test_executor_default_and_no_executor_opt_out(self) -> None:
+        vanilla = run_cli(
+            ["-", "--no-executor", "--raw", "--no-summary"],
+            stdin_bytes=b"print(writefile == nil, getgenv == nil, identifyexecutor == nil)\n",
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(vanilla.returncode, 0)
+        self.assertEqual(vanilla.stdout.decode("utf-8"), "true\ttrue\ttrue\n")
+
+        exec_script = (
+            b'writefile("dir/cfg.txt", "abc")\n'
+            b'local g = Instance.new("ScreenGui")\n'
+            b"g.Parent = gethui()\n"
+            b'print(identifyexecutor(), getexecutorname(), readfile("dir/cfg.txt"), isfolder("dir"))\n'
+        )
+        # Executor mode is enabled by default (no --executor needed)
+        res = run_cli(["-", "--no-summary"], stdin_bytes=exec_script, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        stdout = res.stdout.decode("utf-8")
+        self.assertIn('writefile("dir/cfg.txt", "abc")', stdout)
+        self.assertIn("screenGui.Parent = gethui()", stdout)
+        self.assertIn('print("Wave", "Wave", "abc", true)', stdout)
+
+        # Explicit --executor flag continues to work
+        res_explicit = run_cli(
+            ["-", "--executor", "--raw", "--no-summary"],
+            stdin_bytes=b"print(getexecutorname())\n",
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(res_explicit.returncode, 0)
+        self.assertEqual(res_explicit.stdout.decode("utf-8"), "Wave\n")
+
+        custom = run_cli(
+            ["-", "--executor-name", "Synapse X", "--raw", "--no-summary"],
+            stdin_bytes=b"print(identifyexecutor())\n",
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(custom.returncode, 0)
+        self.assertEqual(custom.stdout.decode("utf-8"), "Synapse X\t1.0\n")
+
+    def test_deobf_and_detect_obf_cli(self) -> None:
+        obf_script = (
+            b"-- Protected using Luraph Obfuscator\n"
+            b"local lIlIlIl1 = LPH_NO_VIRTUALIZE(function()\n"
+            b'    print(LPH_ENCSTR("\\072\\105"), 2 + 3 * 4)\n'
+            b"end)\n"
+            b"lIlIlIl1()\n"
+        )
+        det = run_cli(["-", "--detect-obf", "--json"], stdin_bytes=obf_script, luau_bin=self.luau_bin)
+        self.assertEqual(det.returncode, 0)
+        det_json = json.loads(det.stdout.decode("utf-8"))
+        self.assertIn("Luraph", det_json["obfuscators"])
+        self.assertEqual(det_json["confidence"], "high")
+
+        deobf_only = run_cli(["-", "--deobf-only", "--json"], stdin_bytes=obf_script, luau_bin=self.luau_bin)
+        self.assertEqual(deobf_only.returncode, 0)
+        do_json = json.loads(deobf_only.stdout.decode("utf-8"))
+        self.assertIn('print("Hi", 14)', do_json["source"])
+        self.assertNotIn("LPH_NO_VIRTUALIZE", do_json["source"])
+
+        run_deobf = run_cli(["-", "--deobf", "--json"], stdin_bytes=obf_script, luau_bin=self.luau_bin)
+        self.assertEqual(run_deobf.returncode, 0)
+        rd_json = json.loads(run_deobf.stdout.decode("utf-8"))
+        self.assertTrue(rd_json["ok"])
+        self.assertEqual(rd_json["raw_prints"], ["Hi\t14"])
+        self.assertIn("Luraph", rd_json["deobf"]["obfuscators"])
 
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)

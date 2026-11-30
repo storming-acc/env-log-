@@ -57,7 +57,7 @@ local function fmtReadable(n: number): string
 	if n == math.floor(n) and math.abs(n) < 1e15 then
 		return string.format("%.0f", n)
 	end
-	return string.format("%.5g", n)
+	return string.format("%.6g", n)
 end
 
 local function clamp(x: number, lo: number, hi: number): number
@@ -82,36 +82,213 @@ end
 type BCEntry = { num: number, name: string, rgb: { number } }
 local BC_ENTRIES: { BCEntry } = {
 	{ num = 1, name = "White", rgb = { 242, 243, 243 } },
-	{ num = 1001, name = "Institutional white", rgb = { 248, 248, 248 } },
-	{ num = 194, name = "Medium stone grey", rgb = { 163, 162, 165 } },
-	{ num = 199, name = "Dark stone grey", rgb = { 99, 95, 98 } },
-	{ num = 208, name = "Light stone grey", rgb = { 229, 228, 223 } },
-	{ num = 26, name = "Black", rgb = { 27, 42, 53 } },
-	{ num = 1003, name = "Really black", rgb = { 17, 17, 17 } },
-	{ num = 21, name = "Bright red", rgb = { 196, 40, 28 } },
-	{ num = 1004, name = "Really red", rgb = { 255, 0, 0 } },
-	{ num = 1032, name = "Really red", rgb = { 255, 0, 0 } },
-	{ num = 23, name = "Bright blue", rgb = { 13, 105, 172 } },
-	{ num = 1010, name = "Really blue", rgb = { 0, 0, 255 } },
-	{ num = 1012, name = "Deep blue", rgb = { 33, 84, 185 } },
-	{ num = 24, name = "Bright yellow", rgb = { 245, 205, 48 } },
-	{ num = 1009, name = "New Yeller", rgb = { 255, 255, 0 } },
-	{ num = 37, name = "Bright green", rgb = { 75, 151, 75 } },
-	{ num = 119, name = "Br. yellowish green", rgb = { 164, 189, 71 } },
-	{ num = 1020, name = "Lime green", rgb = { 0, 255, 0 } },
-	{ num = 28, name = "Dark green", rgb = { 40, 127, 71 } },
-	{ num = 106, name = "Bright orange", rgb = { 218, 133, 65 } },
-	{ num = 1006, name = "Alder", rgb = { 180, 128, 255 } },
-	{ num = 104, name = "Bright violet", rgb = { 107, 50, 124 } },
-	{ num = 1016, name = "Hot pink", rgb = { 255, 0, 191 } },
-	{ num = 1002, name = "Mid gray", rgb = { 205, 205, 205 } },
-	{ num = 192, name = "Reddish brown", rgb = { 105, 64, 40 } },
-	{ num = 226, name = "Cool yellow", rgb = { 253, 234, 141 } },
-	{ num = 11, name = "Pastel Blue", rgb = { 128, 187, 219 } },
-	{ num = 1013, name = "Cyan", rgb = { 4, 175, 236 } },
-	{ num = 1021, name = "Camo", rgb = { 58, 125, 21 } },
-	{ num = 1022, name = "Earth green", rgb = { 39, 70, 45 } },
 	{ num = 2, name = "Grey", rgb = { 161, 165, 162 } },
+	{ num = 3, name = "Light yellow", rgb = { 249, 233, 153 } },
+	{ num = 5, name = "Brick yellow", rgb = { 215, 197, 154 } },
+	{ num = 6, name = "Light green (Mint)", rgb = { 194, 218, 184 } },
+	{ num = 9, name = "Light reddish violet", rgb = { 232, 186, 200 } },
+	{ num = 11, name = "Pastel Blue", rgb = { 128, 187, 219 } },
+	{ num = 12, name = "Light orange brown", rgb = { 203, 132, 66 } },
+	{ num = 18, name = "Nougat", rgb = { 204, 142, 105 } },
+	{ num = 21, name = "Bright red", rgb = { 196, 40, 28 } },
+	{ num = 22, name = "Med. reddish violet", rgb = { 196, 112, 160 } },
+	{ num = 23, name = "Bright blue", rgb = { 13, 105, 172 } },
+	{ num = 24, name = "Bright yellow", rgb = { 245, 205, 48 } },
+	{ num = 25, name = "Earth orange", rgb = { 98, 71, 50 } },
+	{ num = 26, name = "Black", rgb = { 27, 42, 53 } },
+	{ num = 27, name = "Dark grey", rgb = { 109, 110, 108 } },
+	{ num = 28, name = "Dark green", rgb = { 40, 127, 71 } },
+	{ num = 29, name = "Medium green", rgb = { 161, 196, 140 } },
+	{ num = 36, name = "Lig. Yellowich orange", rgb = { 243, 207, 155 } },
+	{ num = 37, name = "Bright green", rgb = { 75, 151, 75 } },
+	{ num = 38, name = "Dark orange", rgb = { 160, 95, 53 } },
+	{ num = 39, name = "Light bluish violet", rgb = { 193, 202, 222 } },
+	{ num = 40, name = "Transparent", rgb = { 236, 236, 236 } },
+	{ num = 41, name = "Tr. Red", rgb = { 205, 84, 75 } },
+	{ num = 42, name = "Tr. Lg blue", rgb = { 193, 223, 240 } },
+	{ num = 43, name = "Tr. Blue", rgb = { 123, 182, 232 } },
+	{ num = 44, name = "Tr. Yellow", rgb = { 247, 241, 141 } },
+	{ num = 45, name = "Light blue", rgb = { 180, 210, 228 } },
+	{ num = 47, name = "Tr. Flu. Reddish orange", rgb = { 217, 133, 108 } },
+	{ num = 48, name = "Tr. Green", rgb = { 132, 182, 141 } },
+	{ num = 49, name = "Tr. Flu. Green", rgb = { 248, 241, 132 } },
+	{ num = 50, name = "Phosph. White", rgb = { 236, 232, 222 } },
+	{ num = 100, name = "Light red", rgb = { 238, 196, 182 } },
+	{ num = 101, name = "Medium red", rgb = { 218, 134, 122 } },
+	{ num = 102, name = "Medium blue", rgb = { 110, 153, 202 } },
+	{ num = 103, name = "Light grey", rgb = { 199, 193, 183 } },
+	{ num = 104, name = "Bright violet", rgb = { 107, 50, 124 } },
+	{ num = 105, name = "Br. yellowish orange", rgb = { 226, 155, 64 } },
+	{ num = 106, name = "Bright orange", rgb = { 218, 133, 65 } },
+	{ num = 107, name = "Bright bluish green", rgb = { 0, 143, 156 } },
+	{ num = 108, name = "Earth yellow", rgb = { 104, 92, 67 } },
+	{ num = 110, name = "Bright bluish violet", rgb = { 67, 84, 147 } },
+	{ num = 111, name = "Tr. Brown", rgb = { 191, 183, 177 } },
+	{ num = 112, name = "Medium bluish violet", rgb = { 104, 116, 172 } },
+	{ num = 113, name = "Tr. Medi. reddish violet", rgb = { 229, 173, 200 } },
+	{ num = 115, name = "Med. yellowish green", rgb = { 199, 210, 60 } },
+	{ num = 116, name = "Med. bluish green", rgb = { 85, 165, 175 } },
+	{ num = 118, name = "Light bluish green", rgb = { 183, 215, 213 } },
+	{ num = 119, name = "Br. yellowish green", rgb = { 164, 189, 71 } },
+	{ num = 120, name = "Lig. yellowish green", rgb = { 217, 228, 167 } },
+	{ num = 121, name = "Med. yellowish orange", rgb = { 231, 172, 88 } },
+	{ num = 123, name = "Br. reddish orange", rgb = { 211, 111, 76 } },
+	{ num = 124, name = "Bright reddish violet", rgb = { 146, 57, 120 } },
+	{ num = 125, name = "Light orange", rgb = { 234, 184, 146 } },
+	{ num = 126, name = "Tr. Bright bluish violet", rgb = { 165, 165, 203 } },
+	{ num = 127, name = "Gold", rgb = { 220, 188, 129 } },
+	{ num = 128, name = "Dark nougat", rgb = { 174, 122, 89 } },
+	{ num = 131, name = "Silver", rgb = { 156, 163, 168 } },
+	{ num = 133, name = "Neon orange", rgb = { 213, 115, 61 } },
+	{ num = 134, name = "Neon green", rgb = { 216, 221, 86 } },
+	{ num = 135, name = "Sand blue", rgb = { 116, 134, 157 } },
+	{ num = 136, name = "Sand violet", rgb = { 135, 124, 144 } },
+	{ num = 137, name = "Medium orange", rgb = { 224, 152, 100 } },
+	{ num = 138, name = "Sand yellow", rgb = { 149, 138, 115 } },
+	{ num = 140, name = "Earth blue", rgb = { 32, 58, 86 } },
+	{ num = 141, name = "Earth green", rgb = { 39, 70, 45 } },
+	{ num = 143, name = "Tr. Flu. Blue", rgb = { 207, 226, 247 } },
+	{ num = 145, name = "Sand blue metallic", rgb = { 121, 136, 161 } },
+	{ num = 146, name = "Sand violet metallic", rgb = { 149, 142, 163 } },
+	{ num = 147, name = "Sand yellow metallic", rgb = { 147, 135, 103 } },
+	{ num = 148, name = "Dark grey metallic", rgb = { 87, 88, 87 } },
+	{ num = 149, name = "Black metallic", rgb = { 22, 29, 50 } },
+	{ num = 150, name = "Light grey metallic", rgb = { 171, 173, 172 } },
+	{ num = 151, name = "Sand green", rgb = { 120, 144, 130 } },
+	{ num = 153, name = "Sand red", rgb = { 149, 121, 119 } },
+	{ num = 154, name = "Dark red", rgb = { 123, 46, 47 } },
+	{ num = 157, name = "Tr. Flu. Yellow", rgb = { 255, 246, 123 } },
+	{ num = 158, name = "Tr. Flu. Red", rgb = { 225, 164, 194 } },
+	{ num = 168, name = "Gun metallic", rgb = { 117, 108, 98 } },
+	{ num = 176, name = "Red flip/flop", rgb = { 151, 105, 91 } },
+	{ num = 178, name = "Yellow flip/flop", rgb = { 180, 132, 85 } },
+	{ num = 179, name = "Silver flip/flop", rgb = { 137, 135, 136 } },
+	{ num = 180, name = "Curry", rgb = { 215, 169, 75 } },
+	{ num = 190, name = "Fire Yellow", rgb = { 249, 214, 46 } },
+	{ num = 191, name = "Flame yellowish orange", rgb = { 232, 171, 45 } },
+	{ num = 192, name = "Reddish brown", rgb = { 105, 64, 40 } },
+	{ num = 193, name = "Flame reddish orange", rgb = { 207, 96, 36 } },
+	{ num = 194, name = "Medium stone grey", rgb = { 163, 162, 165 } },
+	{ num = 195, name = "Royal blue", rgb = { 70, 103, 164 } },
+	{ num = 196, name = "Dark Royal blue", rgb = { 35, 71, 139 } },
+	{ num = 198, name = "Bright reddish lilac", rgb = { 142, 66, 133 } },
+	{ num = 199, name = "Dark stone grey", rgb = { 99, 95, 98 } },
+	{ num = 200, name = "Lemon metalic", rgb = { 130, 138, 93 } },
+	{ num = 208, name = "Light stone grey", rgb = { 229, 228, 223 } },
+	{ num = 209, name = "Dark Curry", rgb = { 176, 142, 68 } },
+	{ num = 210, name = "Faded green", rgb = { 112, 149, 120 } },
+	{ num = 211, name = "Turquoise", rgb = { 121, 181, 181 } },
+	{ num = 212, name = "Light Royal blue", rgb = { 159, 195, 233 } },
+	{ num = 213, name = "Medium Royal blue", rgb = { 108, 129, 183 } },
+	{ num = 216, name = "Rust", rgb = { 143, 76, 42 } },
+	{ num = 217, name = "Brown", rgb = { 124, 92, 70 } },
+	{ num = 218, name = "Reddish lilac", rgb = { 150, 112, 159 } },
+	{ num = 219, name = "Lilac", rgb = { 107, 98, 155 } },
+	{ num = 220, name = "Light lilac", rgb = { 167, 169, 206 } },
+	{ num = 221, name = "Bright purple", rgb = { 205, 98, 152 } },
+	{ num = 222, name = "Light purple", rgb = { 228, 173, 200 } },
+	{ num = 223, name = "Light pink", rgb = { 220, 144, 149 } },
+	{ num = 224, name = "Light brick yellow", rgb = { 240, 213, 160 } },
+	{ num = 225, name = "Warm yellowish orange", rgb = { 235, 184, 127 } },
+	{ num = 226, name = "Cool yellow", rgb = { 253, 234, 141 } },
+	{ num = 232, name = "Dove blue", rgb = { 125, 187, 221 } },
+	{ num = 268, name = "Medium lilac", rgb = { 52, 43, 117 } },
+	{ num = 301, name = "Slime green", rgb = { 80, 109, 84 } },
+	{ num = 302, name = "Smoky grey", rgb = { 91, 93, 105 } },
+	{ num = 303, name = "Dark blue", rgb = { 0, 16, 176 } },
+	{ num = 304, name = "Parsley green", rgb = { 44, 101, 29 } },
+	{ num = 305, name = "Steel blue", rgb = { 82, 124, 174 } },
+	{ num = 306, name = "Storm blue", rgb = { 51, 88, 130 } },
+	{ num = 307, name = "Lapis", rgb = { 16, 42, 220 } },
+	{ num = 308, name = "Dark indigo", rgb = { 61, 21, 133 } },
+	{ num = 309, name = "Sea green", rgb = { 52, 142, 64 } },
+	{ num = 310, name = "Shamrock", rgb = { 91, 154, 76 } },
+	{ num = 311, name = "Fossil", rgb = { 159, 161, 172 } },
+	{ num = 312, name = "Mulberry", rgb = { 89, 34, 89 } },
+	{ num = 313, name = "Forest green", rgb = { 31, 128, 29 } },
+	{ num = 314, name = "Cadet blue", rgb = { 159, 173, 192 } },
+	{ num = 315, name = "Electric blue", rgb = { 9, 137, 207 } },
+	{ num = 316, name = "Eggplant", rgb = { 123, 0, 123 } },
+	{ num = 317, name = "Moss", rgb = { 124, 156, 107 } },
+	{ num = 318, name = "Artichoke", rgb = { 138, 171, 133 } },
+	{ num = 319, name = "Sage green", rgb = { 185, 196, 177 } },
+	{ num = 320, name = "Ghost grey", rgb = { 202, 203, 209 } },
+	{ num = 321, name = "Lilac", rgb = { 167, 94, 155 } },
+	{ num = 322, name = "Plum", rgb = { 123, 47, 123 } },
+	{ num = 323, name = "Olivine", rgb = { 148, 190, 129 } },
+	{ num = 324, name = "Laurel green", rgb = { 168, 189, 153 } },
+	{ num = 325, name = "Quill grey", rgb = { 223, 223, 222 } },
+	{ num = 327, name = "Crimson", rgb = { 151, 0, 0 } },
+	{ num = 328, name = "Mint", rgb = { 177, 229, 166 } },
+	{ num = 329, name = "Baby blue", rgb = { 152, 194, 219 } },
+	{ num = 330, name = "Carnation pink", rgb = { 255, 152, 220 } },
+	{ num = 331, name = "Persimmon", rgb = { 255, 89, 89 } },
+	{ num = 332, name = "Maroon", rgb = { 117, 0, 0 } },
+	{ num = 333, name = "Gold", rgb = { 239, 184, 56 } },
+	{ num = 334, name = "Daisy orange", rgb = { 248, 217, 109 } },
+	{ num = 335, name = "Pearl", rgb = { 231, 231, 236 } },
+	{ num = 336, name = "Fog", rgb = { 199, 212, 228 } },
+	{ num = 337, name = "Salmon", rgb = { 255, 148, 148 } },
+	{ num = 338, name = "Terra Cotta", rgb = { 190, 104, 98 } },
+	{ num = 339, name = "Cocoa", rgb = { 86, 36, 36 } },
+	{ num = 340, name = "Wheat", rgb = { 241, 231, 199 } },
+	{ num = 341, name = "Buttermilk", rgb = { 254, 243, 187 } },
+	{ num = 342, name = "Mauve", rgb = { 224, 178, 208 } },
+	{ num = 343, name = "Sunrise", rgb = { 212, 144, 189 } },
+	{ num = 344, name = "Tawny", rgb = { 150, 85, 85 } },
+	{ num = 345, name = "Rust", rgb = { 143, 76, 42 } },
+	{ num = 346, name = "Cashmere", rgb = { 211, 190, 150 } },
+	{ num = 347, name = "Khaki", rgb = { 226, 220, 188 } },
+	{ num = 348, name = "Lily white", rgb = { 237, 234, 234 } },
+	{ num = 349, name = "Seashell", rgb = { 233, 218, 218 } },
+	{ num = 350, name = "Burgundy", rgb = { 136, 62, 62 } },
+	{ num = 351, name = "Cork", rgb = { 188, 155, 93 } },
+	{ num = 352, name = "Burlap", rgb = { 199, 172, 120 } },
+	{ num = 353, name = "Beige", rgb = { 202, 191, 163 } },
+	{ num = 354, name = "Oyster", rgb = { 187, 179, 178 } },
+	{ num = 355, name = "Pine Cone", rgb = { 108, 88, 75 } },
+	{ num = 356, name = "Fawn brown", rgb = { 160, 132, 79 } },
+	{ num = 357, name = "Hurricane grey", rgb = { 149, 137, 136 } },
+	{ num = 358, name = "Cloudy grey", rgb = { 171, 168, 158 } },
+	{ num = 359, name = "Linen", rgb = { 175, 148, 131 } },
+	{ num = 360, name = "Copper", rgb = { 150, 103, 102 } },
+	{ num = 361, name = "Dirt brown", rgb = { 86, 66, 54 } },
+	{ num = 362, name = "Bronze", rgb = { 126, 104, 63 } },
+	{ num = 363, name = "Flint", rgb = { 105, 102, 92 } },
+	{ num = 364, name = "Dark taupe", rgb = { 90, 76, 66 } },
+	{ num = 365, name = "Burnt Sienna", rgb = { 106, 57, 9 } },
+	{ num = 1001, name = "Institutional white", rgb = { 248, 248, 248 } },
+	{ num = 1002, name = "Mid gray", rgb = { 205, 205, 205 } },
+	{ num = 1003, name = "Really black", rgb = { 17, 17, 17 } },
+	{ num = 1004, name = "Really red", rgb = { 255, 0, 0 } },
+	{ num = 1005, name = "Deep orange", rgb = { 255, 176, 0 } },
+	{ num = 1006, name = "Alder", rgb = { 180, 128, 255 } },
+	{ num = 1007, name = "Dusty Rose", rgb = { 163, 75, 75 } },
+	{ num = 1008, name = "Olive", rgb = { 193, 190, 66 } },
+	{ num = 1009, name = "New Yeller", rgb = { 255, 255, 0 } },
+	{ num = 1010, name = "Really blue", rgb = { 0, 0, 255 } },
+	{ num = 1011, name = "Navy blue", rgb = { 0, 32, 96 } },
+	{ num = 1012, name = "Deep blue", rgb = { 33, 84, 185 } },
+	{ num = 1013, name = "Cyan", rgb = { 4, 175, 236 } },
+	{ num = 1014, name = "CGA brown", rgb = { 170, 85, 0 } },
+	{ num = 1015, name = "Magenta", rgb = { 170, 0, 170 } },
+	{ num = 1016, name = "Pink", rgb = { 255, 102, 204 } },
+	{ num = 1017, name = "Deep orange", rgb = { 255, 175, 0 } },
+	{ num = 1018, name = "Teal", rgb = { 18, 238, 212 } },
+	{ num = 1019, name = "Toothpaste", rgb = { 0, 255, 255 } },
+	{ num = 1020, name = "Lime green", rgb = { 0, 255, 0 } },
+	{ num = 1021, name = "Camo", rgb = { 58, 125, 21 } },
+	{ num = 1022, name = "Grime", rgb = { 127, 142, 100 } },
+	{ num = 1023, name = "Lavender", rgb = { 140, 91, 159 } },
+	{ num = 1024, name = "Pastel light blue", rgb = { 175, 221, 255 } },
+	{ num = 1025, name = "Pastel orange", rgb = { 255, 201, 201 } },
+	{ num = 1026, name = "Pastel violet", rgb = { 177, 167, 255 } },
+	{ num = 1027, name = "Pastel blue-green", rgb = { 159, 243, 233 } },
+	{ num = 1028, name = "Pastel green", rgb = { 204, 255, 204 } },
+	{ num = 1029, name = "Pastel yellow", rgb = { 255, 255, 204 } },
+	{ num = 1030, name = "Pastel brown", rgb = { 255, 204, 153 } },
+	{ num = 1031, name = "Royal purple", rgb = { 98, 37, 209 } },
+	{ num = 1032, name = "Hot pink", rgb = { 255, 0, 191 } },
 }
 
 local BC_BY_NUM: { [number]: BCEntry } = {}
@@ -129,8 +306,27 @@ BC_BY_NAME["Blue"] = BC_BY_NAME["Bright blue"]
 BC_BY_NAME["Green"] = BC_BY_NAME["Bright green"]
 BC_BY_NAME["Yellow"] = BC_BY_NAME["Bright yellow"]
 BC_BY_NAME["Dark gray"] = BC_BY_NAME["Dark stone grey"]
-BC_BY_NAME["Dark grey"] = BC_BY_NAME["Dark stone grey"]
 BC_BY_NAME["Gray"] = BC_BY_NAME["Medium stone grey"]
+
+-- 128-entry BrickColor.palette(0..127) mapping (index 15 == Camo 1021)
+local BC_PALETTE_NUMS: { number } = {
+	1, 208, 194, 199, 26, 1003, 1001, 1002,
+	21, 1004, 154, 193, 106, 1005, 24, 1021,
+	1009, 119, 37, 1020, 28, 1022, 107, 1018,
+	1019, 1013, 45, 23, 1012, 1010, 1011, 110,
+	104, 1006, 1031, 124, 221, 1015, 1016, 1032,
+	330, 337, 331, 327, 332, 338, 339, 344,
+	350, 1007, 192, 217, 18, 128, 5, 224,
+	346, 347, 353, 352, 351, 356, 362, 360,
+	359, 355, 361, 364, 365, 1014, 38, 25,
+	12, 105, 121, 123, 125, 133, 137, 180,
+	190, 191, 209, 225, 226, 334, 340, 341,
+	3, 6, 29, 115, 120, 134, 141, 151,
+	210, 301, 304, 309, 310, 313, 317, 318,
+	319, 323, 324, 328, 1008, 1028, 102, 116,
+	118, 135, 140, 195, 196, 211, 212, 213,
+	232, 303, 305, 306, 307, 314, 315, 329,
+}
 
 local function daysFromCivil(y: number, m: number, d: number): number
 	if m <= 2 then
@@ -267,8 +463,45 @@ local CTOR_FORMATTERS: { [string]: (val: any) -> string } = {
 	Random = function(): string return "Random.new()" end,
 	RaycastParams = function(): string return "RaycastParams.new()" end,
 	OverlapParams = function(): string return "OverlapParams.new()" end,
+	PathWaypoint = function(pw: any): string
+		local d = proxyData[pw]
+		local p = proxyData[d.Position]
+		local act = if d.Action ~= nil then tostring(d.Action) else "Enum.PathWaypointAction.Walk"
+		return `PathWaypoint.new(Vector3.new({fmt(p.X)}, {fmt(p.Y)}, {fmt(p.Z)}), {act})`
+	end,
+	FloatCurveKey = function(k: any): string
+		local d = proxyData[k]
+		return `FloatCurveKey.new({fmt(d.Time)}, {fmt(d.Value)})`
+	end,
+	RotationCurveKey = function(k: any): string
+		local d = proxyData[k]
+		return `RotationCurveKey.new({fmt(d.Time)}, {M.formatConstructor(d.Value) or "CFrame.new()"})`
+	end,
+	CatalogSearchParams = function(): string return "CatalogSearchParams.new()" end,
+	DockWidgetPluginGuiInfo = function(dg: any): string
+		local d = proxyData[dg]
+		return `DockWidgetPluginGuiInfo.new({tostring(d.InitialDockState)}, {tostring(d.InitialEnabled)}, {tostring(d.InitialEnabledShouldOverrideRestore)}, {fmt(d.FloatingXSize)}, {fmt(d.FloatingYSize)}, {fmt(d.MinWidth)}, {fmt(d.MinHeight)})`
+	end,
+	SharedTable = function(): string return "SharedTable.new()" end,
 	DateTime = function(dt: any): string
 		return `DateTime.fromUnixTimestampMillis({proxyData[dt].ms})`
+	end,
+	Font = function(f: any): string
+		local d = proxyData[f]
+		local w = if d.Weight ~= nil then tostring(d.Weight) else "Enum.FontWeight.Regular"
+		local s = if d.Style ~= nil then tostring(d.Style) else "Enum.FontStyle.Normal"
+		return `Font.new({string.format("%q", d.Family)}, {w}, {s})`
+	end,
+	Content = function(c: any): string
+		local d = proxyData[c]
+		if d.Uri and d.Uri ~= "" then
+			return `Content.fromUri({string.format("%q", d.Uri)})`
+		end
+		return "Content.none"
+	end,
+	Path2DControlPoint = function(p: any): string
+		local d = proxyData[p]
+		return `Path2DControlPoint.new({M.formatConstructor(d.Position) or "UDim2.new()"})`
 	end,
 }
 
@@ -284,7 +517,7 @@ function M.formatConstructor(val: any): string?
 end
 
 
-function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
+function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string, string) -> any)?): { [string]: any }
 	local inst: { [string]: any } = {
 		proxyTypes = proxyTypes,
 		getData = M.getData,
@@ -425,7 +658,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 			end
 			return newVec3(d.X / m, d.Y / m, d.Z / m)
 		end
-		return v3_methods[k]
+		local m = v3_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of Vector3`, 0)
 	end
 	v3_mt.__newindex = function(_self: any, k: any)
 		error(`{tostring(k)} cannot be assigned to`, 0)
@@ -637,7 +872,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 			end
 			return newVec2(d.X / m, d.Y / m)
 		end
-		return v2_methods[k]
+		local m = v2_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of Vector2`, 0)
 	end
 	v2_mt.__newindex = function(_self: any, k: any)
 		error(`{tostring(k)} cannot be assigned to`, 0)
@@ -719,7 +956,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	v3i_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "X" or k == "Y" or k == "Z" then return d[k] end
-		return nil
+		error(`{tostring(k)} is not a valid member of Vector3int16`, 0)
 	end
 	v3i_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	v3i_mt.__add = function(a: any, b: any): any
@@ -756,7 +993,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	v2i_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "X" or k == "Y" then return d[k] end
-		return nil
+		error(`{tostring(k)} is not a valid member of Vector2int16`, 0)
 	end
 	v2i_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	v2i_mt.__add = function(a: any, b: any): any
@@ -839,7 +1076,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		if k == "R" or k == "G" or k == "B" then
 			return d[k]
 		end
-		return c3_methods[k]
+		local m = c3_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of Color3`, 0)
 	end
 	c3_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	c3_mt.__eq = function(a: any, b: any): boolean
@@ -920,7 +1159,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		if k == "r" then return dc.R end
 		if k == "g" then return dc.G end
 		if k == "b" then return dc.B end
-		return nil
+		error(`{tostring(k)} is not a valid member of BrickColor`, 0)
 	end
 	bc_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	bc_mt.__eq = function(a: any, b: any): boolean
@@ -960,23 +1199,35 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 			if entry then
 				return newBrickColor(entry.num, entry.name, Color3.fromRGB(entry.rgb[1], entry.rgb[2], entry.rgb[3]))
 			end
-			return newBrickColor(194, a, Color3.fromRGB(163, 162, 165))
+			return newBrickColor(194, "Medium stone grey", Color3.fromRGB(163, 162, 165))
 		elseif type(a) == "number" then
 			local entry = BC_BY_NUM[a]
 			if entry then
 				return newBrickColor(entry.num, entry.name, Color3.fromRGB(entry.rgb[1], entry.rgb[2], entry.rgb[3]))
 			end
-			return newBrickColor(a, `BrickColor{a}`, Color3.fromRGB(163, 162, 165))
+			return newBrickColor(194, "Medium stone grey", Color3.fromRGB(163, 162, 165))
 		end
 		return newBrickColor(194, "Medium stone grey", Color3.fromRGB(163, 162, 165))
 	end
 
 	function BrickColor.palette(idx: number): any
-		local n = math.floor(tonumber(idx) or 0)
-		local entry = BC_ENTRIES[(n % #BC_ENTRIES) + 1]
+		local raw = tonumber(idx)
+		if raw == nil then
+			error("invalid argument #1 to 'palette' (number expected)", 0)
+		end
+		local n = math.floor(raw)
+		if n < 0 or n > 127 then
+			error(`palette index out of bounds ({n})`, 0)
+		end
+		local num = BC_PALETTE_NUMS[n + 1]
+		local entry = BC_BY_NUM[num] or BC_ENTRIES[1]
 		return newBrickColor(entry.num, entry.name, Color3.fromRGB(entry.rgb[1], entry.rgb[2], entry.rgb[3]))
 	end
 	function BrickColor.random(): any
+		local entry = BC_ENTRIES[math.random(1, #BC_ENTRIES)]
+		return newBrickColor(entry.num, entry.name, Color3.fromRGB(entry.rgb[1], entry.rgb[2], entry.rgb[3]))
+	end
+	function BrickColor.Random(): any
 		local entry = BC_ENTRIES[math.random(1, #BC_ENTRIES)]
 		return newBrickColor(entry.num, entry.name, Color3.fromRGB(entry.rgb[1], entry.rgb[2], entry.rgb[3]))
 	end
@@ -1004,7 +1255,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		local d = proxyData[self]
 		if k == "Scale" then return d.Scale end
 		if k == "Offset" then return d.Offset end
-		return nil
+		error(`{tostring(k)} is not a valid member of UDim`, 0)
 	end
 	udim_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	udim_mt.__add = function(a: any, b: any): any
@@ -1059,7 +1310,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		local d = proxyData[self]
 		if k == "X" or k == "Width" then return d.X end
 		if k == "Y" or k == "Height" then return d.Y end
-		return udim2_methods[k]
+		local m = udim2_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of UDim2`, 0)
 	end
 	udim2_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	udim2_mt.__add = function(a: any, b: any): any
@@ -1407,7 +1660,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		if k == "UpVector" or k == "YVector" then return newVec3(m[5], m[8], m[11]) end
 		if k == "ZVector" then return newVec3(m[6], m[9], m[12]) end
 		if k == "Rotation" then return newCF(0, 0, 0, m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12]) end
-		return cf_methods[k]
+		local fn = cf_methods[k]
+		if fn ~= nil then return fn end
+		error(`{tostring(k)} is not a valid member of CFrame`, 0)
 	end
 	cf_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	cf_mt.__mul = function(a: any, b: any): any
@@ -1598,6 +1853,36 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		return newCF(dp.X, dp.Y, dp.Z, dx.X, dy.X, dz.X, dx.Y, dy.Y, dz.Y, dx.Z, dy.Z, dz.Z)
 	end
 
+	function CFrame.fromRotationBetweenVectors(fromVec: any, toVec: any): any
+		local da = checkVec3(fromVec, "CFrame.fromRotationBetweenVectors")
+		local db = checkVec3(toVec, "CFrame.fromRotationBetweenVectors")
+		local ma = math.sqrt(da.X * da.X + da.Y * da.Y + da.Z * da.Z)
+		local mb = math.sqrt(db.X * db.X + db.Y * db.Y + db.Z * db.Z)
+		if ma == 0 or mb == 0 then
+			return newCF(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+		end
+		local ax, ay, az = da.X / ma, da.Y / ma, da.Z / ma
+		local bx, by, bz = db.X / mb, db.Y / mb, db.Z / mb
+		local dot = ax * bx + ay * by + az * bz
+		if dot > 0.999999 then
+			return newCF(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+		end
+		if dot < -0.999999 then
+			local px, py, pz = 1, 0, 0
+			if math.abs(ax) > 0.9 then
+				px, py, pz = 0, 1, 0
+			end
+			local rx = ay * pz - az * py
+			local ry = az * px - ax * pz
+			local rz = ax * py - ay * px
+			return quatToCF(0, 0, 0, rx, ry, rz, 0)
+		end
+		local cx = ay * bz - az * by
+		local cy = az * bx - ax * bz
+		local cz = ax * by - ay * bx
+		return quatToCF(0, 0, 0, cx, cy, cz, 1 + dot)
+	end
+
 	CFrame.identity = newCF(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1)
 
 	-- ============================================================================
@@ -1637,7 +1922,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		local d = proxyData[self]
 		if k == "Origin" or k == "Direction" then return d[k] end
 		if k == "Unit" then return newRay(d.Origin, d.Direction.Unit) end
-		return ray_methods[k]
+		local m = ray_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of Ray`, 0)
 	end
 	ray_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	ray_mt.__eq = function(a: any, b: any): boolean
@@ -1670,7 +1957,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	rect_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "Min" or k == "Max" or k == "Width" or k == "Height" then return d[k] end
-		return nil
+		error(`{tostring(k)} is not a valid member of Rect`, 0)
 	end
 	rect_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	rect_mt.__eq = function(a: any, b: any): boolean
@@ -1699,7 +1986,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	nr_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "Min" or k == "Max" then return d[k] end
-		return nil
+		error(`{tostring(k)} is not a valid member of NumberRange`, 0)
 	end
 	nr_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	nr_mt.__eq = function(a: any, b: any): boolean
@@ -1722,7 +2009,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	nsk_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "Time" or k == "Value" or k == "Envelope" then return d[k] end
-		return nil
+		error(`{tostring(k)} is not a valid member of NumberSequenceKeypoint`, 0)
 	end
 	nsk_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	nsk_mt.__eq = function(a: any, b: any): boolean
@@ -1749,7 +2036,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		if k == "Keypoints" then
 			return table.clone(proxyData[self].Keypoints)
 		end
-		return nil
+		error(`{tostring(k)} is not a valid member of NumberSequence`, 0)
 	end
 	ns_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	ns_mt.__eq = function(a: any, b: any): boolean
@@ -1789,7 +2076,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	csk_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "Time" or k == "Value" then return d[k] end
-		return nil
+		error(`{tostring(k)} is not a valid member of ColorSequenceKeypoint`, 0)
 	end
 	csk_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	csk_mt.__eq = function(a: any, b: any): boolean
@@ -1815,7 +2102,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		if k == "Keypoints" then
 			return table.clone(proxyData[self].Keypoints)
 		end
-		return nil
+		error(`{tostring(k)} is not a valid member of ColorSequence`, 0)
 	end
 	cs_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	cs_mt.__eq = function(a: any, b: any): boolean
@@ -1871,7 +2158,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	reg3_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "CFrame" or k == "Size" then return d[k] end
-		return reg3_methods[k]
+		local m = reg3_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of Region3`, 0)
 	end
 	reg3_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	reg3_mt.__eq = function(a: any, b: any): boolean
@@ -1897,7 +2186,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	reg3i_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if k == "Min" or k == "Max" then return d[k] end
-		return nil
+		error(`{tostring(k)} is not a valid member of Region3int16`, 0)
 	end
 	reg3i_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	reg3i_mt.__eq = function(a: any, b: any): boolean
@@ -1921,7 +2210,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		if k == "Time" or k == "EasingStyle" or k == "EasingDirection" or k == "RepeatCount" or k == "Reverses" or k == "DelayTime" then
 			return d[k]
 		end
-		return nil
+		error(`{tostring(k)} is not a valid member of TweenInfo`, 0)
 	end
 	ti_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	ti_mt.__eq = function(a: any, b: any): boolean
@@ -1940,10 +2229,12 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	end
 	function TweenInfo.new(time: number?, easingStyle: any?, easingDirection: any?, repeatCount: number?, reverses: boolean?, delayTime: number?): any
 		charge(5)
+		local es = if easingStyle ~= nil then easingStyle elseif enumLookup then enumLookup("EasingStyle", "Quad") else nil
+		local ed = if easingDirection ~= nil then easingDirection elseif enumLookup then enumLookup("EasingDirection", "Out") else nil
 		return makeProxy("TweenInfo", {
 			Time = tonumber(time) or 1,
-			EasingStyle = easingStyle,
-			EasingDirection = easingDirection,
+			EasingStyle = es,
+			EasingDirection = ed,
 			RepeatCount = tonumber(repeatCount) or 0,
 			Reverses = if reverses ~= nil then reverses else false,
 			DelayTime = tonumber(delayTime) or 0,
@@ -1957,7 +2248,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		if k == "Density" or k == "Friction" or k == "Elasticity" or k == "FrictionWeight" or k == "ElasticityWeight" then
 			return d[k]
 		end
-		return nil
+		error(`{tostring(k)} is not a valid member of PhysicalProperties`, 0)
 	end
 	pp_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	pp_mt.__eq = function(a: any, b: any): boolean
@@ -1991,8 +2282,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	local Axes: { [string]: any } = {}
 	local axes_mt: { [string]: any } = {}
 	axes_mt.__index = function(self: any, k: string): any
-		local d = proxyData[self]
-		return d[k]
+		local v = proxyData[self][k]
+		if v ~= nil then return v end
+		error(`{tostring(k)} is not a valid member of Axes`, 0)
 	end
 	axes_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	axes_mt.__tostring = function(a: any): string
@@ -2025,7 +2317,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	local Faces: { [string]: any } = {}
 	local faces_mt: { [string]: any } = {}
 	faces_mt.__index = function(self: any, k: string): any
-		return proxyData[self][k]
+		local v = proxyData[self][k]
+		if v ~= nil then return v end
+		error(`{tostring(k)} is not a valid member of Faces`, 0)
 	end
 	faces_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	faces_mt.__tostring = function(f: any): string
@@ -2122,7 +2416,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	}
 
 	rnd_mt.__index = function(self: any, k: string): any
-		return rnd_methods[k]
+		local m = rnd_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of Random`, 0)
 	end
 	rnd_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	rnd_mt.__tostring = function(_self: any): string
@@ -2160,7 +2456,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	rcp_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if d[k] ~= nil then return d[k] end
-		return rcp_methods[k]
+		local m = rcp_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of RaycastParams`, 0)
 	end
 	rcp_mt.__newindex = function(self: any, k: string, v: any)
 		local d = proxyData[self]
@@ -2174,7 +2472,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		charge(5)
 		return makeProxy("RaycastParams", {
 			FilterDescendantsInstances = {},
-			FilterType = nil,
+			FilterType = if enumLookup then enumLookup("RaycastFilterType", "Exclude") else nil,
 			IgnoreWater = false,
 			CollisionGroup = "Default",
 			RespectCanCollide = false,
@@ -2187,7 +2485,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	ovp_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
 		if d[k] ~= nil then return d[k] end
-		return rcp_methods[k]
+		local m = rcp_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of OverlapParams`, 0)
 	end
 	ovp_mt.__newindex = function(self: any, k: string, v: any)
 		local d = proxyData[self]
@@ -2201,12 +2501,253 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		charge(5)
 		return makeProxy("OverlapParams", {
 			FilterDescendantsInstances = {},
-			FilterType = nil,
+			FilterType = if enumLookup then enumLookup("RaycastFilterType", "Exclude") else nil,
 			MaxParts = 0,
 			CollisionGroup = "Default",
 			RespectCanCollide = false,
 			BruteForceAllSlow = false,
 		}, ovp_mt)
+	end
+
+	-- ============================================================================
+	-- PathWaypoint / FloatCurveKey / RotationCurveKey / CatalogSearchParams / DockWidgetPluginGuiInfo / SharedTable
+	-- ============================================================================
+	local PathWaypoint: { [string]: any } = {}
+	local pw_mt: { [string]: any } = {}
+	pw_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Position" or k == "Action" or k == "Label" then return d[k] end
+		error(`{tostring(k)} is not a valid member of PathWaypoint`, 0)
+	end
+	pw_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
+	pw_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "PathWaypoint" or proxyTypes[b] ~= "PathWaypoint" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Position == db.Position and da.Action == db.Action and da.Label == db.Label
+	end
+	pw_mt.__tostring = function(pw: any): string
+		local d = proxyData[pw]
+		return `\{{tostring(d.Position)}\}, {tostring(d.Action)}`
+	end
+	function PathWaypoint.new(position: any, action: any?, labelStr: string?): any
+		charge(5)
+		checkVec3(position, "PathWaypoint.new")
+		local act = if action ~= nil then action elseif enumLookup then enumLookup("PathWaypointAction", "Walk") else nil
+		return makeProxy("PathWaypoint", {
+			Position = position,
+			Action = act,
+			Label = if labelStr ~= nil then tostring(labelStr) else "",
+		}, pw_mt)
+	end
+
+	local FloatCurveKey: { [string]: any } = {}
+	local fck_mt: { [string]: any } = {}
+	fck_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Time" or k == "Value" or k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" then
+			return d[k]
+		end
+		error(`{tostring(k)} is not a valid member of FloatCurveKey`, 0)
+	end
+	fck_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" or k == "Time" or k == "Value" then
+			d[k] = v
+			return
+		end
+		error(`{tostring(k)} cannot be assigned to`, 0)
+	end
+	fck_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "FloatCurveKey" or proxyTypes[b] ~= "FloatCurveKey" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Time == db.Time and da.Value == db.Value and da.Interpolation == db.Interpolation
+	end
+	fck_mt.__tostring = function(k: any): string
+		local d = proxyData[k]
+		return `{fmtReadable(d.Time)} {fmtReadable(d.Value)}`
+	end
+	function FloatCurveKey.new(time: number, value: number, interpolation: any?): any
+		charge(5)
+		if type(time) ~= "number" or type(value) ~= "number" then
+			error("Unable to cast value to float", 0)
+		end
+		if interpolation ~= nil and proxyTypes[interpolation] ~= "EnumItem" then
+			error("Unable to cast value to KeyInterpolationMode", 0)
+		end
+		local interp = if interpolation ~= nil then interpolation elseif enumLookup then enumLookup("KeyInterpolationMode", "Cubic") else nil
+		return makeProxy("FloatCurveKey", {
+			Time = time,
+			Value = value,
+			Interpolation = interp,
+			LeftTangent = 0,
+			RightTangent = 0,
+		}, fck_mt)
+	end
+
+	local RotationCurveKey: { [string]: any } = {}
+	local rck_mt: { [string]: any } = {}
+	rck_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Time" or k == "Value" or k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" then
+			return d[k]
+		end
+		error(`{tostring(k)} is not a valid member of RotationCurveKey`, 0)
+	end
+	rck_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" or k == "Time" or k == "Value" then
+			d[k] = v
+			return
+		end
+		error(`{tostring(k)} cannot be assigned to`, 0)
+	end
+	rck_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "RotationCurveKey" or proxyTypes[b] ~= "RotationCurveKey" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Time == db.Time and da.Value == db.Value and da.Interpolation == db.Interpolation
+	end
+	rck_mt.__tostring = function(k: any): string
+		local d = proxyData[k]
+		return `{fmtReadable(d.Time)} {tostring(d.Value)}`
+	end
+	function RotationCurveKey.new(time: number, value: any, interpolation: any?): any
+		charge(5)
+		local interp = if interpolation ~= nil then interpolation elseif enumLookup then enumLookup("KeyInterpolationMode", "Cubic") else nil
+		return makeProxy("RotationCurveKey", {
+			Time = tonumber(time) or 0,
+			Value = if value ~= nil then value else CFrame.identity,
+			Interpolation = interp,
+			LeftTangent = 0,
+			RightTangent = 0,
+		}, rck_mt)
+	end
+
+	local CatalogSearchParams: { [string]: any } = {}
+	local csp_mt: { [string]: any } = {}
+	csp_mt.__index = function(self: any, k: string): any
+		local v = proxyData[self][k]
+		if v ~= nil then return v end
+		error(`{tostring(k)} is not a valid member of CatalogSearchParams`, 0)
+	end
+	csp_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if d[k] == nil and k ~= "SearchKeyword" and k ~= "MinPrice" and k ~= "MaxPrice" and k ~= "SortType" and k ~= "SortAggregation" and k ~= "CategoryFilter" and k ~= "SalesTypeFilter" and k ~= "BundleTypes" and k ~= "AssetTypes" and k ~= "IncludeOffSale" and k ~= "CreatorName" and k ~= "Limit" then
+			error(`{tostring(k)} is not a valid member of CatalogSearchParams`, 0)
+		end
+		d[k] = v
+	end
+	csp_mt.__tostring = function(): string return "CatalogSearchParams" end
+	function CatalogSearchParams.new(): any
+		charge(5)
+		return makeProxy("CatalogSearchParams", {
+			SearchKeyword = "",
+			MinPrice = 0,
+			MaxPrice = 2147483647,
+			SortType = if enumLookup then enumLookup("CatalogSortType", "Relevance") else nil,
+			SortAggregation = if enumLookup then enumLookup("CatalogSortAggregation", "AllTime") else nil,
+			CategoryFilter = if enumLookup then enumLookup("CatalogCategoryFilter", "None") else nil,
+			SalesTypeFilter = if enumLookup then enumLookup("SalesTypeFilter", "All") else nil,
+			BundleTypes = {},
+			AssetTypes = {},
+			IncludeOffSale = false,
+			CreatorName = "",
+			Limit = 30,
+		}, csp_mt)
+	end
+
+	local DockWidgetPluginGuiInfo: { [string]: any } = {}
+	local dw_mt: { [string]: any } = {}
+	dw_mt.__index = function(self: any, k: string): any
+		local v = proxyData[self][k]
+		if v ~= nil then return v end
+		error(`{tostring(k)} is not a valid member of DockWidgetPluginGuiInfo`, 0)
+	end
+	dw_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
+	dw_mt.__tostring = function(): string return "DockWidgetPluginGuiInfo" end
+	function DockWidgetPluginGuiInfo.new(initDockState: any?, initEnabled: boolean?, overrideEnabledRestore: boolean?, floatingXSize: number?, floatingYSize: number?, minWidth: number?, minHeight: number?): any
+		charge(5)
+		local ds = if initDockState ~= nil then initDockState elseif enumLookup then enumLookup("InitialDockState", "Float") else nil
+		return makeProxy("DockWidgetPluginGuiInfo", {
+			InitialDockState = ds,
+			InitialEnabled = initEnabled == true,
+			InitialEnabledShouldOverrideRestore = overrideEnabledRestore == true,
+			FloatingXSize = tonumber(floatingXSize) or 0,
+			FloatingYSize = tonumber(floatingYSize) or 0,
+			MinWidth = tonumber(minWidth) or 0,
+			MinHeight = tonumber(minHeight) or 0,
+		}, dw_mt)
+	end
+
+	local SharedTable: { [string]: any } = {}
+	local st_mt: { [string]: any } = {}
+	st_mt.__index = function(self: any, k: any): any
+		return proxyData[self].data[k]
+	end
+	st_mt.__newindex = function(self: any, k: any, v: any)
+		local d = proxyData[self]
+		if d.frozen then
+			error("SharedTable is frozen", 0)
+		end
+		d.data[k] = v
+	end
+	st_mt.__len = function(self: any): number
+		return #proxyData[self].data
+	end
+	st_mt.__tostring = function(): string return "SharedTable" end
+	function SharedTable.new(tbl: { [any]: any }?): any
+		charge(5)
+		local copy: { [any]: any } = {}
+		if type(tbl) == "table" then
+			for k, v in tbl do
+				copy[k] = v
+			end
+		end
+		return makeProxy("SharedTable", { data = copy, frozen = false }, st_mt)
+	end
+	function SharedTable.size(st: any): number
+		local d = proxyData[st]
+		local c = 0
+		for _ in d.data do
+			c += 1
+		end
+		return c
+	end
+	function SharedTable.clear(st: any)
+		local d = proxyData[st]
+		if d.frozen then error("SharedTable is frozen", 0) end
+		table.clear(d.data)
+	end
+	function SharedTable.clone(st: any, deep: boolean?): any
+		local d = proxyData[st]
+		local copy: { [any]: any } = {}
+		for k, v in d.data do
+			if deep and proxyTypes[v] == "SharedTable" then
+				copy[k] = SharedTable.clone(v, true)
+			else
+				copy[k] = v
+			end
+		end
+		return makeProxy("SharedTable", { data = copy, frozen = false }, st_mt)
+	end
+	function SharedTable.cloneAndFreeze(st: any, deep: boolean?): any
+		local cl = SharedTable.clone(st, deep)
+		proxyData[cl].frozen = true
+		return cl
+	end
+	function SharedTable.isFrozen(st: any): boolean
+		return proxyData[st].frozen == true
+	end
+	function SharedTable.increment(st: any, k: any, delta: number): number
+		local d = proxyData[st]
+		if d.frozen then error("SharedTable is frozen", 0) end
+		local prev = tonumber(d.data[k]) or 0
+		d.data[k] = prev + delta
+		return prev
+	end
+	function SharedTable.update(st: any, k: any, fn: (any) -> any)
+		local d = proxyData[st]
+		if d.frozen then error("SharedTable is frozen", 0) end
+		d.data[k] = fn(d.data[k])
 	end
 
 	-- ============================================================================
@@ -2262,7 +2803,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		local ms = proxyData[self].ms
 		if k == "UnixTimestamp" then return math.floor(ms / 1000) end
 		if k == "UnixTimestampMillis" then return ms end
-		return dt_methods[k]
+		local m = dt_methods[k]
+		if m ~= nil then return m end
+		error(`{tostring(k)} is not a valid member of DateTime`, 0)
 	end
 	dt_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
 	dt_mt.__eq = function(a: any, b: any): boolean
@@ -2352,6 +2895,193 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		return newDateTime(sec * 1000 + ms)
 	end
 
+	function DateTime.fromLocalTime(year: number, month: number?, day: number?, hour: number?, minute: number?, second: number?, millisecond: number?): any
+		local y = math.floor(tonumber(year) or 1970)
+		local mo = math.floor(tonumber(month) or 1)
+		local dy = math.floor(tonumber(day) or 1)
+		local hr = math.floor(tonumber(hour) or 0)
+		local mn = math.floor(tonumber(minute) or 0)
+		local sc = math.floor(tonumber(second) or 0)
+		local ms = math.floor(tonumber(millisecond) or 0)
+		local ok, sec = pcall(os.time, ({ year = y, month = mo, day = dy, hour = hr, min = mn, sec = sc } :: any))
+		if not ok or type(sec) ~= "number" then
+			sec = daysFromCivil(y, mo, dy) * 86400 + hr * 3600 + mn * 60 + sc
+		end
+		return newDateTime((sec :: number) * 1000 + ms)
+	end
+
+	-- ============================================================================
+	-- Font / Content / Path2DControlPoint
+	-- ============================================================================
+	local Font: { [string]: any } = {}
+	local font_mt: { [string]: any } = {}
+
+	local function newFont(family: string, weight: any?, style: any?): any
+		charge(5)
+		local w = if weight ~= nil then weight elseif enumLookup then enumLookup("FontWeight", "Regular") else nil
+		local s = if style ~= nil then style elseif enumLookup then enumLookup("FontStyle", "Normal") else nil
+		local isBold = if w ~= nil and type(w.Value) == "number" then w.Value >= 700 else false
+		return makeProxy("Font", {
+			Family = tostring(family or ""),
+			Weight = w,
+			Style = s,
+			Bold = isBold,
+		}, font_mt)
+	end
+
+	font_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Family" or k == "Weight" or k == "Style" or k == "Bold" then
+			return d[k]
+		end
+		error(`{tostring(k)} is not a valid member of Font`, 0)
+	end
+	font_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if k == "Family" then
+			d.Family = tostring(v)
+		elseif k == "Weight" then
+			d.Weight = v
+			if v ~= nil and type(v.Value) == "number" then
+				d.Bold = v.Value >= 700
+			end
+		elseif k == "Style" then
+			d.Style = v
+		elseif k == "Bold" then
+			d.Bold = v == true
+			if enumLookup then
+				d.Weight = enumLookup("FontWeight", if d.Bold then "Bold" else "Regular")
+			end
+		else
+			error(`{tostring(k)} is not a valid member of Font`, 0)
+		end
+	end
+	font_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "Font" or proxyTypes[b] ~= "Font" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Family == db.Family and da.Weight == db.Weight and da.Style == db.Style
+	end
+	font_mt.__tostring = function(self: any): string
+		local d = proxyData[self]
+		return `Font \{ Family = {d.Family}, Weight = {tostring(d.Weight)}, Style = {tostring(d.Style)} \}`
+	end
+
+	function Font.new(family: string, weight: any?, style: any?): any
+		return newFont(family, weight, style)
+	end
+	function Font.fromEnum(fontEnum: any): any
+		local name = if proxyTypes[fontEnum] == "EnumItem" then fontEnum.Name else tostring(fontEnum or "Legacy")
+		local weightName = "Regular"
+		local styleName = "Normal"
+		if string.find(name, "Bold", 1, true) then
+			weightName = "Bold"
+		elseif string.find(name, "Semibold", 1, true) then
+			weightName = "SemiBold"
+		elseif string.find(name, "Light", 1, true) then
+			weightName = "Light"
+		end
+		if string.find(name, "Italic", 1, true) then
+			styleName = "Italic"
+		end
+		local w = if enumLookup then enumLookup("FontWeight", weightName) else nil
+		local s = if enumLookup then enumLookup("FontStyle", styleName) else nil
+		return newFont(`rbxasset://fonts/families/{name}.json`, w, s)
+	end
+	function Font.fromName(name: string, weight: any?, style: any?): any
+		return newFont(`rbxasset://fonts/families/{tostring(name)}.json`, weight, style)
+	end
+	function Font.fromId(id: number, weight: any?, style: any?): any
+		return newFont(`rbxassetid://{tostring(math.floor(tonumber(id) or 0))}`, weight, style)
+	end
+
+	local Content: { [string]: any } = {}
+	local content_mt: { [string]: any } = {}
+
+	local function newContent(sourceKind: string, uri: string?, obj: any?): any
+		charge(5)
+		return makeProxy("Content", {
+			kind = sourceKind,
+			SourceType = nil,
+			Uri = uri,
+			Object = obj,
+			Opaque = nil,
+		}, content_mt)
+	end
+
+	content_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "SourceType" then
+			if d.SourceType == nil and enumLookup then
+				d.SourceType = enumLookup("ContentSourceType", d.kind)
+			end
+			return d.SourceType
+		end
+		if k == "Uri" or k == "Object" or k == "Opaque" then
+			return d[k]
+		end
+		error(`{tostring(k)} is not a valid member of Content`, 0)
+	end
+	content_mt.__newindex = function(_self: any, k: any)
+		error(`{tostring(k)} cannot be assigned to`, 0)
+	end
+	content_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "Content" or proxyTypes[b] ~= "Content" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.kind == db.kind and da.Uri == db.Uri and da.Object == db.Object
+	end
+	content_mt.__tostring = function(self: any): string
+		local d = proxyData[self]
+		if d.Uri then return tostring(d.Uri) end
+		if d.Object then return tostring(d.Object) end
+		return "Content.none"
+	end
+
+	Content.none = newContent("None", nil, nil)
+	function Content.fromUri(uri: string): any
+		return newContent("Uri", tostring(uri), nil)
+	end
+	function Content.fromObject(obj: any): any
+		return newContent("Object", nil, obj)
+	end
+	function Content.fromAssetId(id: number): any
+		return newContent("Uri", `rbxassetid://{tostring(math.floor(tonumber(id) or 0))}`, nil)
+	end
+
+	local Path2DControlPoint: { [string]: any } = {}
+	local p2d_mt: { [string]: any } = {}
+	p2d_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Position" or k == "LeftTangent" or k == "RightTangent" then
+			return d[k]
+		end
+		error(`{tostring(k)} is not a valid member of Path2DControlPoint`, 0)
+	end
+	p2d_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if k == "Position" or k == "LeftTangent" or k == "RightTangent" then
+			d[k] = v
+			return
+		end
+		error(`{tostring(k)} is not a valid member of Path2DControlPoint`, 0)
+	end
+	p2d_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "Path2DControlPoint" or proxyTypes[b] ~= "Path2DControlPoint" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Position == db.Position and da.LeftTangent == db.LeftTangent and da.RightTangent == db.RightTangent
+	end
+	p2d_mt.__tostring = function(self: any): string
+		local d = proxyData[self]
+		return `Path2DControlPoint({tostring(d.Position)})`
+	end
+	function Path2DControlPoint.new(pos: any?, leftTangent: any?, rightTangent: any?): any
+		charge(5)
+		return makeProxy("Path2DControlPoint", {
+			Position = if proxyTypes[pos] == "UDim2" then pos else UDim2.new(),
+			LeftTangent = if proxyTypes[leftTangent] == "UDim2" then leftTangent else UDim2.new(),
+			RightTangent = if proxyTypes[rightTangent] == "UDim2" then rightTangent else UDim2.new(),
+		}, p2d_mt)
+	end
+
 	inst.Vector3 = Vector3
 	inst.Vector2 = Vector2
 	inst.Vector3int16 = Vector3int16
@@ -2377,7 +3107,16 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	inst.Random = Random
 	inst.RaycastParams = RaycastParams
 	inst.OverlapParams = OverlapParams
+	inst.PathWaypoint = PathWaypoint
+	inst.FloatCurveKey = FloatCurveKey
+	inst.RotationCurveKey = RotationCurveKey
+	inst.CatalogSearchParams = CatalogSearchParams
+	inst.DockWidgetPluginGuiInfo = DockWidgetPluginGuiInfo
+	inst.SharedTable = SharedTable
 	inst.DateTime = DateTime
+	inst.Font = Font
+	inst.Content = Content
+	inst.Path2DControlPoint = Path2DControlPoint
 	return inst
 end
 
@@ -2407,6 +3146,15 @@ M.Faces = defaultInst.Faces
 M.Random = defaultInst.Random
 M.RaycastParams = defaultInst.RaycastParams
 M.OverlapParams = defaultInst.OverlapParams
+M.PathWaypoint = defaultInst.PathWaypoint
+M.FloatCurveKey = defaultInst.FloatCurveKey
+M.RotationCurveKey = defaultInst.RotationCurveKey
+M.CatalogSearchParams = defaultInst.CatalogSearchParams
+M.DockWidgetPluginGuiInfo = defaultInst.DockWidgetPluginGuiInfo
+M.SharedTable = defaultInst.SharedTable
 M.DateTime = defaultInst.DateTime
+M.Font = defaultInst.Font
+M.Content = defaultInst.Content
+M.Path2DControlPoint = defaultInst.Path2DControlPoint
 
 return M
