@@ -3,6 +3,7 @@
 -- run_target.luau: compiles and runs a target Luau script inside the isolated Roblox mock environment.
 
 local sandbox = require("./sandbox")
+local defaults = require("./defaults")
 local json = require("./json")
 
 export type RunOptions = {
@@ -35,6 +36,8 @@ export type RunResult = {
 local rawLoadstring: any = (getfenv(0) :: any).loadstring
 local rawGetfenv: any = getfenv
 local rawSetfenv: any = setfenv
+local rawDebugInfo: any = debug.info
+local rawDebugTraceback: any = debug.traceback
 local rawPrint = print
 local hostEnv = rawGetfenv(1)
 
@@ -142,6 +145,8 @@ local function runTarget(opts: RunOptions): RunResult
 		end
 	end
 
+	local inFrameStep = false
+
 	local function waitFn(t: number?): (number, number)
 		env.charge(200)
 		local dt = tonumber(t) or 0.03
@@ -154,8 +159,17 @@ local function runTarget(opts: RunOptions): RunResult
 		if simTime < targetTime then
 			simTime = targetTime
 		end
+		if not inFrameStep then
+			inFrameStep = true
+			local okStep, stepErr = pcall(env.stepFrame, step, currentTime())
+			inFrameStep = false
+			if not okStep then
+				error(tostring(stepErr), 0)
+			end
+		end
 		return dt, currentTime()
 	end
+	env.setWaitHandler(waitFn)
 
 	local base: { [string]: any } = {}
 	local allowedEnvs: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
@@ -168,18 +182,211 @@ local function runTarget(opts: RunOptions): RunResult
 		time = os.time,
 	})
 
+	local hostSources: { [string]: boolean } = {}
+	local function addHostSource(fn: any)
+		if type(fn) == "function" then
+			local s = rawDebugInfo(fn, "s")
+			if type(s) == "string" and s ~= "[C]" then
+				hostSources[s] = true
+			end
+		end
+	end
+	addHostSource(runTarget)
+	addHostSource(env.print_fn)
+	addHostSource(env.Vector3.new)
+	addHostSource(defaults.getSuperclass)
+	addHostSource(json.encode)
+
+	local function isEntrySource(src: any): boolean
+		if type(src) ~= "string" then
+			return false
+		end
+		return string.match(src, "[/\\]?entry%.luau$") ~= nil
+			or string.match(src, "[/\\]?test_luau%.luau$") ~= nil
+	end
+
+	local function isHostSource(src: any): boolean
+		if type(src) ~= "string" or src == "[C]" then
+			return false
+		end
+		if hostSources[src] or isEntrySource(src) then
+			return true
+		end
+		return string.match(src, "[/\\]?run_target%.luau$") ~= nil
+			or string.match(src, "[/\\]?sandbox%.luau$") ~= nil
+			or string.match(src, "[/\\]?mock%.luau$") ~= nil
+			or string.match(src, "[/\\]?defaults%.luau$") ~= nil
+			or string.match(src, "[/\\]?json%.luau$") ~= nil
+	end
+
+	local runBodyFn: any = nil
+
+	local function isBottomHarness(fn: any, src: any): boolean
+		return fn == runBodyFn or fn == drainTasks or fn == runTarget or isEntrySource(src)
+	end
+
+	local function isCFunction(fn: (...any) -> ...any): boolean
+		return rawDebugInfo(fn, "s") == "[C]"
+	end
+
+	local function isHostFunc(fn: any, src: any?): boolean
+		local s = src or rawDebugInfo(fn, "s")
+		if isHostSource(s) then
+			return true
+		end
+		if s ~= "[C]" and type(fn) == "function" then
+			return rawGetfenv(fn) == hostEnv
+		end
+		return false
+	end
+
+	local function maskedInfo(fn: any, opts: string, fnName: string): ...any
+		local out: { any } = {}
+		local n = 0
+		for i = 1, #opts do
+			local ch = string.sub(opts, i, i)
+			if ch == "s" then
+				n += 1
+				out[n] = "[C]"
+			elseif ch == "l" then
+				n += 1
+				out[n] = -1
+			elseif ch == "n" then
+				n += 1
+				out[n] = fnName
+			elseif ch == "f" then
+				n += 1
+				out[n] = fn
+			elseif ch == "a" then
+				n += 1
+				out[n] = 0
+				n += 1
+				out[n] = true
+			end
+		end
+		return table.unpack(out, 1, n)
+	end
+
+	local safeInfo: (...any) -> ...any
+	safeInfo = function(arg1: any, arg2: any, arg3: any): ...any
+		if type(arg1) == "function" then
+			local fn = arg1
+			local opts = arg2
+			local _ = rawDebugInfo(fn, opts)
+			if isHostFunc(fn, nil) then
+				return maskedInfo(fn, opts, "")
+			end
+			return rawDebugInfo(fn, opts)
+		elseif type(arg1) == "thread" then
+			local co = arg1 :: thread
+			local lvl = arg2
+			local opts = arg3
+			if type(lvl) ~= "number" or lvl < 0 or type(opts) ~= "string" then
+				return rawDebugInfo(co, lvl, opts)
+			end
+			local _ = rawDebugInfo(0, opts)
+			local isSelf = co == coroutine.running()
+			if isSelf and lvl == 0 then
+				return maskedInfo(safeInfo, opts, "info")
+			end
+			local effLvl = if isSelf then lvl + 1 else lvl
+			local f, s = rawDebugInfo(co, effLvl, "fs")
+			if not f or isBottomHarness(f, s) then
+				return
+			end
+			if isHostFunc(f, s) then
+				return maskedInfo(f, opts, "")
+			end
+			return rawDebugInfo(co, effLvl, opts)
+		else
+			local lvl = arg1
+			local opts = arg2
+			if type(lvl) ~= "number" or lvl < 0 or type(opts) ~= "string" then
+				return rawDebugInfo(lvl, opts)
+			end
+			local _ = rawDebugInfo(0, opts)
+			if lvl == 0 then
+				return maskedInfo(safeInfo, opts, "info")
+			end
+			local effLvl = lvl + 1
+			local f, s = rawDebugInfo(effLvl, "fs")
+			if not f or isBottomHarness(f, s) then
+				return
+			end
+			if isHostFunc(f, s) then
+				return maskedInfo(f, opts, "")
+			end
+			return rawDebugInfo(effLvl, opts)
+		end
+	end
+
+	local function isHostTbLine(line: string): boolean
+		local srcPart = string.match(line, "^(.-):%d+")
+		if srcPart and isHostSource(srcPart) then
+			return true
+		end
+		return false
+	end
+
+	local function safeTraceback(arg1: any, arg2: any, arg3: any): string
+		local rawTb: string
+		local hasMsg = false
+		local msgLines = 0
+		if type(arg1) == "thread" then
+			local co = arg1 :: thread
+			local msg = arg2
+			local lvl = arg3
+			if msg ~= nil then
+				hasMsg = true
+				local msgStr = tostring(msg)
+				msgLines = 1
+				for _ in string.gmatch(msgStr, "\n") do
+					msgLines += 1
+				end
+			end
+			local effLvl = if co == coroutine.running()
+				then (if lvl ~= nil then (lvl :: number) + 1 else 1)
+				else lvl
+			rawTb = rawDebugTraceback(co, msg, effLvl)
+		else
+			local msg = arg1
+			local lvl = arg2
+			if msg ~= nil then
+				hasMsg = true
+				local msgStr = tostring(msg)
+				msgLines = 1
+				for _ in string.gmatch(msgStr, "\n") do
+					msgLines += 1
+				end
+			end
+			local effLvl = (if lvl ~= nil then (lvl :: number) else 1) + 1
+			rawTb = rawDebugTraceback(msg, effLvl)
+		end
+
+		local kept: { string } = {}
+		local idx = 0
+		for line in string.gmatch(rawTb .. "\n", "([^\n]*)\n") do
+			idx += 1
+			if hasMsg and idx <= msgLines then
+				table.insert(kept, line)
+			elseif line ~= "" and not isHostTbLine(line) then
+				table.insert(kept, line)
+			end
+		end
+		if #kept == 0 then
+			return ""
+		end
+		return table.concat(kept, "\n") .. "\n"
+	end
+
 	local safeDebug = table.freeze({
-		traceback = debug.traceback,
-		info = debug.info,
+		traceback = safeTraceback,
+		info = safeInfo,
 		profilebegin = function(_label: string) end,
 		profileend = function() end,
 		setmemorycategory = function(_tag: string) end,
 		resetmemorycategory = function() end,
 	})
-
-	local function isCFunction(fn: (...any) -> ...any): boolean
-		return debug.info(fn, "s") == "[C]"
-	end
 
 	local function safeGetfenv(target: any?): any
 		env.charge(10)
@@ -202,7 +409,7 @@ local function runTarget(opts: RunOptions): RunResult
 			error("invalid argument #1 to 'getfenv'", 0)
 		end
 		-- +1 skips safeGetfenv itself
-		local callerFn = debug.info(level + 1, "f") :: ((...any) -> ...any)?
+		local callerFn = rawDebugInfo(level + 1, "f") :: ((...any) -> ...any)?
 		if not callerFn or isCFunction(callerFn) then
 			return base
 		end
@@ -237,7 +444,7 @@ local function runTarget(opts: RunOptions): RunResult
 		if not level or level < 1 or level % 1 ~= 0 then
 			error("invalid argument #1 to 'setfenv'", 0)
 		end
-		local callerFn = debug.info(level + 1, "f") :: ((...any) -> ...any)?
+		local callerFn = rawDebugInfo(level + 1, "f") :: ((...any) -> ...any)?
 		if not callerFn or isCFunction(callerFn) then
 			error("'setfenv' cannot change environment of protected frame", 0)
 		end
@@ -517,6 +724,7 @@ local function runTarget(opts: RunOptions): RunResult
 		-- Drain deferred and bounded delayed tasks queued during execution
 		drainTasks(nil, 256)
 	end
+	runBodyFn = runBody
 
 	-- Run inside an isolated coroutine so getfenv() stack walks cannot see host frames
 	local targetThread = coroutine.create(runBody)

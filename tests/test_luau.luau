@@ -442,7 +442,7 @@ do
 	check(r1.ok and r1.runtimeError == nil and r1.loadError == nil, `runTarget Luau features failed: {tostring(r1.runtimeError)}`)
 	check(#r1.rawPrints == 1 and r1.rawPrints[1] == "done:6", "runTarget rawPrints")
 
-	-- Sandbox escape prevention
+	-- Sandbox escape prevention & debug isolation
 	local r2 = runTarget({
 		source = [[
 			assert(io == nil and package == nil and os.execute == nil)
@@ -451,7 +451,19 @@ do
 			local ok1 = pcall(setfenv, 0, {})
 			local ok2 = pcall(setfenv, pcall, {})
 			local ok3 = pcall(setfenv, require, {})
-			assert(not ok1 and not ok2 and not ok3)
+			local ok4 = pcall(setfenv, debug.info, {})
+			assert(not ok1 and not ok2 and not ok3 and not ok4)
+
+			local ps, pl, pn, pf = debug.info(print, "slnf")
+			assert(ps == "[C]" and pl == -1 and pn == "" and pf == print)
+			local s0, n0 = debug.info(0, "sn")
+			assert(s0 == "[C]" and n0 == "info")
+			local s2, f2 = debug.info(2, "sf")
+			assert(s2 == nil and f2 == nil, "runner frame must not leak")
+			local tb = debug.traceback("trace")
+			assert(string.find(tb, "run_target.luau", 1, true) == nil, "traceback leaked host path: " .. tb)
+			assert(string.find(tb, "runBody", 1, true) == nil, "traceback leaked runBody: " .. tb)
+
 			local fn, err = loadstring("return 40 + 2")
 			assert(fn ~= nil and err == nil)
 			assert(fn() == 42)
@@ -459,6 +471,52 @@ do
 		]],
 	})
 	check(r2.ok and r2.rawPrints[1] == "isolated", `runTarget isolation failed: {tostring(r2.runtimeError)}`)
+
+	-- RunService frame stepping, LocalPlayer.Character, and additional services
+	local rSvc = runTarget({
+		source = [[
+			local Players = game:GetService("Players")
+			local char = Players.LocalPlayer.Character
+			assert(char ~= nil and char:FindFirstChildOfClass("Humanoid") ~= nil)
+			assert(char:FindFirstChild("HumanoidRootPart") ~= nil)
+			assert(char:IsDescendantOf(workspace))
+
+			local RunService = game:GetService("RunService")
+			local hbCount = 0
+			local lastDt = 0
+			RunService.Heartbeat:Connect(function(dt)
+				hbCount += 1
+				lastDt = dt
+			end)
+			local waitedDt = RunService.Heartbeat:Wait()
+			assert(type(waitedDt) == "number" and waitedDt > 0)
+			local steppedElapsed, steppedDt = RunService.Stepped:Wait()
+			assert(type(steppedElapsed) == "number" and type(steppedDt) == "number" and steppedDt > 0)
+			assert(hbCount == 2 and lastDt > 0)
+
+			local HttpService = game:GetService("HttpService")
+			assert(HttpService:GetAsync("https://example.com") == "")
+			assert(HttpService:PostAsync("https://example.com", "body") == "")
+			local res = HttpService:RequestAsync({ Url = "https://example.com", Method = "GET" })
+			assert(res.Success and res.StatusCode == 200)
+
+			local StarterGui = game:GetService("StarterGui")
+			StarterGui:SetCore("SendNotification", { Title = "Hi" })
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, false)
+			assert(StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Chat) == false)
+
+			local SoundService = game:GetService("SoundService")
+			SoundService:PlayLocalSound(Instance.new("Sound"))
+
+			local TeleportService = game:GetService("TeleportService")
+			TeleportService:Teleport(12345, Players.LocalPlayer)
+
+			local MarketplaceService = game:GetService("MarketplaceService")
+			assert(MarketplaceService:UserOwnsGamePassAsync(1, 2) == false)
+			assert(MarketplaceService:GetProductInfo(99).AssetId == 99)
+		]],
+	})
+	check(rSvc.ok and rSvc.runtimeError == nil, `runTarget services failed: {tostring(rSvc.runtimeError)}`)
 
 	-- Compile/load error reporting
 	local r3 = runTarget({

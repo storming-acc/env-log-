@@ -205,6 +205,23 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertEqual(res_filt.returncode, 0)
         self.assertEqual(res_filt.stdout.decode("utf-8"), 'return "msg"\n')
 
+    def test_debug_isolation_and_runservice_step(self) -> None:
+        snippet = (
+            b'print(debug.info(print, "s"))\n'
+            b'print(debug.traceback("tb"))\n'
+            b'local rs = game:GetService("RunService")\n'
+            b"local dt = rs.Heartbeat:Wait()\n"
+            b"print(dt > 0)\n"
+        )
+        res = run_cli(["-", "--raw", "--no-summary"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        out = res.stdout.decode("utf-8")
+        self.assertIn("[C]\n", out)
+        self.assertIn("tb\nstdin:2\n", out)
+        self.assertNotIn("run_target.luau", out)
+        self.assertNotIn("sandbox.luau", out)
+        self.assertTrue(out.rstrip().endswith("true"))
+
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
         self.assertEqual(run_cli(["-", "--timeout", "-1"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)

@@ -72,7 +72,7 @@ print("Part", 10)
 Summary (`stderr`):
 
 ```text
-SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataModel=1	class:LocalScript=1	class:Part=1	class:Player=1	class:PlayerGui=1	class:PlayerScripts=1	class:Players=1	class:Workspace=1	service:Players=1
+SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataModel=1	class:Humanoid=1	class:LocalScript=1	class:Model=1	class:Part=3	class:Player=1	class:PlayerGui=1	class:PlayerScripts=1	class:Players=1	class:Workspace=1	service:Players=1
 ```
 
 ## What's real vs. what's a stub
@@ -98,9 +98,12 @@ SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataM
   `BindableEvent`/`BindableFunction`; `Clone`, `Destroy`, `WaitForChild`,
   `FindFirstChild*`, `FindFirstAncestor*`, tags & attributes, property sync
   (`Position`/`CFrame`, `Color`/`BrickColor`, `ClockTime`/`TimeOfDay`, `Playing`/`IsPlaying`);
-  `Players`, `Lighting`, `RunService`, `HttpService`, `TweenService`,
-  `CollectionService`, `Debris`, `UserInputService`, `ContextActionService`,
-  `ReflectionService`; `ModuleScript` execution/caching via `require()`.
+  `Players` (with `LocalPlayer` and `Character` rig), `Lighting`, `RunService`
+  (frame stepping on `wait`/`Wait()`), `HttpService` (`JSONEncode`/`Decode`,
+  `GetAsync`, `PostAsync`, `RequestAsync`), `TweenService`, `CollectionService`,
+  `Debris`, `UserInputService`, `ContextActionService`, `StarterGui`,
+  `SoundService`, `TeleportService`, `MarketplaceService`, `ReflectionService`;
+  `ModuleScript` execution/caching via `require()`.
 - **Unknown APIs**: Unknown properties read as `nil` (optionally tracked with
   `--log-unknown` or `--json`) so scripts degrade gracefully without crashing
   or receiving fabricated values.
@@ -119,11 +122,12 @@ SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 ## Safety
 
 Target scripts execute in a strictly whitelisted Luau environment inside an
-isolated coroutine with `getfenv`/`setfenv` stack-walk guards and no access to
-host filesystem, network, OS execution, or `debug` memory inspection (`io`,
-`package`, `os.execute`, etc. are omitted). Execution is bounded by an operation
-budget (`--budget`), `Instance` allocation limit (`--max-instances`), and a
-wall-clock timeout (`--timeout`).
+isolated coroutine with `getfenv`/`setfenv` stack-walk guards, sanitized
+`debug.info`/`debug.traceback` wrappers (hiding host runner paths and masking
+sandbox API closures as `[C]`), and no access to host filesystem, network, OS
+execution, or `debug` memory inspection (`io`, `package`, `os.execute`, etc. are
+omitted). Execution is bounded by an operation budget (`--budget`), `Instance`
+allocation limit (`--max-instances`), and a wall-clock timeout (`--timeout`).
 
 ## Testing
 
