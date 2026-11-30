@@ -29,6 +29,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from deobf import deobfuscate, detect_obfuscator
+
 HERE = Path(__file__).resolve().parent
 
 _BYTE_TABLE: list[str] = []
@@ -96,6 +98,10 @@ def build_parser() -> argparse.ArgumentParser:
     exec_group.add_argument("--no-executor", dest="executor", action="store_false", help="Run in standard Roblox client mode without executor globals")
     ap.set_defaults(executor=True)
     ap.add_argument("--executor-name", default="Wave", help="Executor name returned by identifyexecutor()/getexecutorname() (default: Wave)")
+    ap.add_argument("--deobf", action="store_true", help="Apply static deobfuscation passes (Luraph/Moonsec/IronBrew2/PSU/Prometheus/WeAreDevs) before execution")
+    ap.add_argument("--deobf-only", action="store_true", help="Run static deobfuscation only and output the simplified Luau source without executing")
+    ap.add_argument("--detect-obf", action="store_true", help="Detect obfuscator signatures and report metadata without executing")
+    ap.add_argument("--no-rename", action="store_true", help="Keep original confusable identifier names during --deobf/--deobf-only")
     return ap
 
 
@@ -120,6 +126,67 @@ def run_envlog(args: argparse.Namespace) -> int:
             return 1
         raw_source = src.read_bytes()
         display_name = src.name
+
+    text_source = raw_source.decode("utf-8", errors="surrogateescape")
+
+    if args.detect_obf:
+        det = detect_obfuscator(text_source)
+        if args.json:
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "obfuscators": det.obfuscators,
+                        "confidence": det.confidence,
+                        "signatures": det.signatures,
+                        "is_vm_obfuscated": det.is_vm_obfuscated,
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+        else:
+            obf_str = ", ".join(det.obfuscators) if det.obfuscators else "none"
+            sys.stdout.write(f"obfuscators={obf_str}\n")
+            sys.stdout.write(f"confidence={det.confidence}\n")
+            sys.stdout.write(f"vm_obfuscated={'true' if det.is_vm_obfuscated else 'false'}\n")
+            for sig in det.signatures:
+                sys.stdout.write(f"signature: {sig}\n")
+        return 0
+
+    deobf_result = None
+    if args.deobf or args.deobf_only:
+        deobf_result = deobfuscate(text_source, rename_vars=not args.no_rename)
+        raw_source = deobf_result.source.encode("utf-8", errors="surrogateescape")
+
+    if args.deobf_only:
+        assert deobf_result is not None
+        det = deobf_result.detection
+        if args.json:
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "obfuscators": det.obfuscators,
+                        "confidence": det.confidence,
+                        "signatures": det.signatures,
+                        "is_vm_obfuscated": det.is_vm_obfuscated,
+                        "passes": deobf_result.passes_applied,
+                        "unwrapped_layers": deobf_result.unwrapped_layers,
+                        "extracted_strings": deobf_result.extracted_strings,
+                        "source": deobf_result.source,
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+        else:
+            sys.stdout.write(deobf_result.source)
+            if not args.no_summary:
+                obf_str = ",".join(det.obfuscators) if det.obfuscators else "none"
+                passes_str = ",".join(deobf_result.passes_applied) if deobf_result.passes_applied else "none"
+                sys.stderr.write(
+                    f"DEOBF\tobfuscators={obf_str}\tconfidence={det.confidence}\tvm={str(det.is_vm_obfuscated).lower()}\tlayers={deobf_result.unwrapped_layers}\tpasses={passes_str}\n"
+                )
+        return 0
 
     luau = find_luau()
     marker = f"__ENVLOG_{secrets.token_hex(8)}__"
@@ -232,6 +299,16 @@ def run_envlog(args: argparse.Namespace) -> int:
                 "unknown": _as_dict(s_obj.get("unknown")),
             },
         }
+        if deobf_result is not None:
+            out_obj["deobf"] = {
+                "obfuscators": deobf_result.detection.obfuscators,
+                "confidence": deobf_result.detection.confidence,
+                "signatures": deobf_result.detection.signatures,
+                "is_vm_obfuscated": deobf_result.detection.is_vm_obfuscated,
+                "passes": deobf_result.passes_applied,
+                "unwrapped_layers": deobf_result.unwrapped_layers,
+                "extracted_strings": deobf_result.extracted_strings,
+            }
         sys.stdout.write(json.dumps(out_obj, indent=2) + "\n")
         if timed_out:
             return 124

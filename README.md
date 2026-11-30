@@ -49,6 +49,10 @@ LUAU_EXECUTABLE=/path/to/luau python3 envlog.py script.luau
 - `--executor`: Enable Roblox executor (UNC) globals (`getgenv`, `getrenv`, `gethui`, `cloneref`, `crypt`, `Drawing`, `request`, in-memory virtual FS, etc.) — enabled by default
 - `--no-executor`: Run in standard Roblox client mode without executor globals
 - `--executor-name NAME`: Executor name returned by `identifyexecutor()` / `getexecutorname()` (default `"Wave"`)
+- `--deobf`: Apply static deobfuscation passes (Luraph, Moonsec, IronBrew2, PSU, Prometheus, WeAreDevs) before execution
+- `--deobf-only`: Run static deobfuscation only and emit simplified Luau source without executing
+- `--detect-obf`: Detect obfuscator watermarks/signatures without executing
+- `--no-rename`: Keep original confusable identifier names during `--deobf`/`--deobf-only`
 
 ## Example
 
@@ -119,6 +123,7 @@ SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 ## Files
 
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
+- `deobf.py` — Obfuscator detector and static deobfuscation/formatting passes (`LPH_*` macros, escape/string/base64 decoding, constant/bit32 folding, array-rotation & constant-table inlining, dead-code removal, loader unwrapping, confusable identifier renaming)
 - `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
 - `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
 - `executor.luau` — Virtual executor (UNC) globals and in-memory filesystem (enabled by default)

@@ -276,6 +276,33 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertEqual(custom.returncode, 0)
         self.assertEqual(custom.stdout.decode("utf-8"), "Synapse X\t1.0\n")
 
+    def test_deobf_and_detect_obf_cli(self) -> None:
+        obf_script = (
+            b"-- Protected using Luraph Obfuscator\n"
+            b"local lIlIlIl1 = LPH_NO_VIRTUALIZE(function()\n"
+            b'    print(LPH_ENCSTR("\\072\\105"), 2 + 3 * 4)\n'
+            b"end)\n"
+            b"lIlIlIl1()\n"
+        )
+        det = run_cli(["-", "--detect-obf", "--json"], stdin_bytes=obf_script, luau_bin=self.luau_bin)
+        self.assertEqual(det.returncode, 0)
+        det_json = json.loads(det.stdout.decode("utf-8"))
+        self.assertIn("Luraph", det_json["obfuscators"])
+        self.assertEqual(det_json["confidence"], "high")
+
+        deobf_only = run_cli(["-", "--deobf-only", "--json"], stdin_bytes=obf_script, luau_bin=self.luau_bin)
+        self.assertEqual(deobf_only.returncode, 0)
+        do_json = json.loads(deobf_only.stdout.decode("utf-8"))
+        self.assertIn('print("Hi", 14)', do_json["source"])
+        self.assertNotIn("LPH_NO_VIRTUALIZE", do_json["source"])
+
+        run_deobf = run_cli(["-", "--deobf", "--json"], stdin_bytes=obf_script, luau_bin=self.luau_bin)
+        self.assertEqual(run_deobf.returncode, 0)
+        rd_json = json.loads(run_deobf.stdout.decode("utf-8"))
+        self.assertTrue(rd_json["ok"])
+        self.assertEqual(rd_json["raw_prints"], ["Hi\t14"])
+        self.assertIn("Luraph", rd_json["deobf"]["obfuscators"])
+
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
         self.assertEqual(run_cli(["-", "--timeout", "-1"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)

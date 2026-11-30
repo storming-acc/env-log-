@@ -1389,6 +1389,60 @@ function executor.install(ctx: ExecutorContext)
 		mousescroll = function(px: number) env.charge(5); env.ev("call", `mousescroll({tonumber(px) or 0})`) end,
 		keypress = function(key: number) env.charge(5); env.ev("call", `keypress({tonumber(key) or 0})`) end,
 		keyrelease = function(key: number) env.charge(5); env.ev("call", `keyrelease({tonumber(key) or 0})`) end,
+
+		-- Luraph / Lua 5.1 obfuscator runtime compatibility shims
+		load = ctx.safeLoadstring,
+		LPH_NO_VIRTUALIZE = function(fn: any): any return fn end,
+		LPH_JIT = function(fn: any): any return fn end,
+		LPH_JIT_MAX = function(fn: any): any return fn end,
+		LPH_JIT_ULTRA = function(fn: any): any return fn end,
+		LPH_NO_UPVALUES = function(fn: any): any return fn end,
+		LPH_ENCSTR = function(s: any): any return s end,
+		LPH_ENCNUM = function(n: any): any return n end,
+		LPH_CRASH = function() env.ev("call", "LPH_CRASH()"); error("LPH_CRASH", 0) end,
+		LPH_OBFUSCATED = false,
+		bit = table.freeze({
+			tobit = function(x: number): number
+				local u = bit32.band(math.floor(x), 0xFFFFFFFF)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			bnot = function(x: number): number
+				local u = bit32.bnot(x)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			band = function(...: number): number
+				local u = bit32.band(...)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			bor = function(...: number): number
+				local u = bit32.bor(...)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			bxor = function(...: number): number
+				local u = bit32.bxor(...)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			lshift = function(x: number, n: number): number
+				local u = bit32.lshift(x, n)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			rshift = function(x: number, n: number): number
+				local u = bit32.rshift(x, n)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			arshift = function(x: number, n: number): number
+				local u = bit32.arshift(x, n)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			rol = function(x: number, n: number): number
+				local u = bit32.lrotate(x, n)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+			ror = function(x: number, n: number): number
+				local u = bit32.rrotate(x, n)
+				return if u >= 0x80000000 then u - 0x100000000 else u
+			end,
+		}),
 	}
 
 	execGlobals.getexecutorversion = function(): string
