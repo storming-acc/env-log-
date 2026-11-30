@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from deobf import deobfuscate, detect_obfuscator
+from deobfuscators import list_deobfuscators, normalize_tool_name
 
 HERE = Path(__file__).resolve().parent
 
@@ -81,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Run a Luau script in a real Roblox-API mock and log pseudo-source events"
     )
-    ap.add_argument("input", help="Path to .luau/.lua script, or '-' to read from stdin")
+    ap.add_argument("input", nargs="?", help="Path to .luau/.lua script, or '-' to read from stdin")
     ap.add_argument("--budget", type=float, default=2e8, help="Sandbox operation budget (default: 2e8)")
     ap.add_argument("--timeout", type=float, default=60.0, help="Wall-clock timeout in seconds (default: 60)")
     ap.add_argument("--max-instances", type=int, default=200000, help="Max Instance allocations (default: 200000)")
@@ -99,14 +100,34 @@ def build_parser() -> argparse.ArgumentParser:
     exec_group.add_argument("--no-executor", dest="executor", action="store_false", help="Run in standard Roblox client mode without executor globals")
     ap.set_defaults(executor=True)
     ap.add_argument("--executor-name", default="Wave", help="Executor name returned by identifyexecutor()/getexecutorname() (default: Wave)")
-    ap.add_argument("--deobf", action="store_true", help="Apply static deobfuscation passes (Luraph/Moonsec/IronBrew2/PSU/Prometheus/WeAreDevs) before execution")
+    ap.add_argument("--deobf", action="store_true", help="Apply static deobfuscation passes (Luraph/Moonsec/IronBrew2/77f/Prometheus/Hercules/etc.) before execution")
     ap.add_argument("--deobf-only", action="store_true", help="Run static deobfuscation only and output the simplified Luau source without executing")
+    ap.add_argument("--deobf-tool", default=None, help="Select specialized static deobfuscator (auto, generic, moonsec, ib2, f77, prometheus, promdeobf, clyde, hercules, ironveil, luaobfuscator, moonveil, snowveil, arcway, luau_vm_v3)")
+    ap.add_argument("--list-deobfs", action="store_true", help="List available integrated static deobfuscators and exit")
     ap.add_argument("--detect-obf", action="store_true", help="Detect obfuscator signatures and report metadata without executing")
     ap.add_argument("--no-rename", action="store_true", help="Keep original confusable identifier names during --deobf/--deobf-only")
     return ap
 
 
 def run_envlog(args: argparse.Namespace) -> int:
+    if getattr(args, "list_deobfs", False):
+        try:
+            luau_bin: str | None = find_luau()
+        except SystemExit:
+            luau_bin = None
+        tools = list_deobfuscators(luau_bin=luau_bin)
+        if args.json:
+            sys.stdout.write(json.dumps({"deobfuscators": tools}, indent=2) + "\n")
+        else:
+            for t in tools:
+                status = "ready" if t["available"] else "missing-runtime"
+                sys.stdout.write(f"{t['id']:14s} [{t['engine']:11s}] ({status})  {t['name']}: {t['description']}\n")
+        return 0
+
+    if not args.input:
+        sys.stderr.write("error: input file (or '-') is required unless --list-deobfs is specified\n")
+        return 2
+
     if not math.isfinite(args.budget) or args.budget < 0:
         sys.stderr.write(f"error: invalid --budget: {args.budget}\n")
         return 2
@@ -155,12 +176,21 @@ def run_envlog(args: argparse.Namespace) -> int:
         return 0
 
     deobf_result = None
-    if args.deobf or args.deobf_only:
+    if args.deobf or args.deobf_only or args.deobf_tool is not None:
         try:
-            luau_bin: str | None = find_luau()
-        except FileNotFoundError:
+            luau_bin = find_luau()
+        except (FileNotFoundError, SystemExit):
             luau_bin = None
-        deobf_result = deobfuscate(text_source, rename_vars=not args.no_rename, luau_bin=luau_bin)
+        try:
+            deobf_result = deobfuscate(
+                text_source,
+                rename_vars=not args.no_rename,
+                luau_bin=luau_bin,
+                tool=args.deobf_tool,
+            )
+        except Exception as exc:
+            sys.stderr.write(f"error: deobfuscation failed: {exc}\n")
+            return 1
         raw_source = deobf_result.source.encode("utf-8", errors="surrogateescape")
 
     if args.deobf_only:
@@ -174,6 +204,7 @@ def run_envlog(args: argparse.Namespace) -> int:
                         "confidence": det.confidence,
                         "signatures": det.signatures,
                         "is_vm_obfuscated": det.is_vm_obfuscated,
+                        "tool_used": deobf_result.tool_used,
                         "passes": deobf_result.passes_applied,
                         "unwrapped_layers": deobf_result.unwrapped_layers,
                         "extracted_strings": deobf_result.extracted_strings,
@@ -188,8 +219,9 @@ def run_envlog(args: argparse.Namespace) -> int:
             if not args.no_summary:
                 obf_str = ",".join(det.obfuscators) if det.obfuscators else "none"
                 passes_str = ",".join(deobf_result.passes_applied) if deobf_result.passes_applied else "none"
+                tool_part = f"\ttool={deobf_result.tool_used}" if deobf_result.tool_used else ""
                 sys.stderr.write(
-                    f"DEOBF\tobfuscators={obf_str}\tconfidence={det.confidence}\tvm={str(det.is_vm_obfuscated).lower()}\tlayers={deobf_result.unwrapped_layers}\tpasses={passes_str}\n"
+                    f"DEOBF\tobfuscators={obf_str}\tconfidence={det.confidence}\tvm={str(det.is_vm_obfuscated).lower()}\tlayers={deobf_result.unwrapped_layers}{tool_part}\tpasses={passes_str}\n"
                 )
         return 0
 
@@ -311,6 +343,7 @@ def run_envlog(args: argparse.Namespace) -> int:
                 "confidence": deobf_result.detection.confidence,
                 "signatures": deobf_result.detection.signatures,
                 "is_vm_obfuscated": deobf_result.detection.is_vm_obfuscated,
+                "tool_used": deobf_result.tool_used,
                 "passes": deobf_result.passes_applied,
                 "unwrapped_layers": deobf_result.unwrapped_layers,
                 "extracted_strings": deobf_result.extracted_strings,

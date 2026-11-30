@@ -527,7 +527,7 @@ def detect_obfuscator(source: str) -> DetectionResult:
         add("Moonsec/IronBrew-style VM", "compact multi-escape getfenv VM pattern", True)
 
     # IronBrew2 / AztupBrew signatures
-    if re.search(r"IronBrew|AztupBrew|IB_INLINING", source, re.I):
+    if re.search(r"IronBrew|AztupBrew|IB_INLINING|LightWyn", source, re.I):
         add("IronBrew2", "IronBrew2/AztupBrew marker", True)
     ib_helpers = sum(
         1
@@ -538,12 +538,56 @@ def detect_obfuscator(source: str) -> DetectionResult:
         re.search(r"BitXOR", source) and re.search(r"while\s+true\s+do", source) and re.search(r"Inst\[", source)
     ):
         add("IronBrew2", f"IronBrew2 VM deserializer helpers ({ib_helpers} matched)", True)
+    else:
+        try:
+            from deobfuscators.ib2.ib2_deobf import detect_ib2
+            if detect_ib2(source):
+                add("IronBrew2", "IronBrew2 base-36 LZW / reader signature", True)
+        except Exception:
+            pass
 
     # Prometheus signatures
     if re.search(r"protected\s+(?:with|using)\s+Prometheus|Prometheus\s+Obfuscator", source, re.I):
         add("Prometheus", "Prometheus watermark", True)
     if re.search(r"local\s+v\d+\s*=\s*\{", source) and re.search(r"for\s+v\d+\s*=\s*1\s*,\s*#v\d+", source):
         add("Prometheus", "Prometheus array-shuffle/VM pattern (v0/v1 loops)", False)
+
+    # 77fuscator signatures
+    if re.search(r"77fuscator|77f\b", source, re.I) or (
+        re.search(r"BitXOR|bxor", source) and re.search(r"function\s+\w+\(\)\s*local\s+\w+\s*=\s*\w+\(", source) and re.search(r'\\[0-9]{1,3}', source)
+        and "while true do" in source and "LightWyn" not in source and len(source) > 1500
+    ):
+        try:
+            from deobfuscators.f77.deobf77 import detect_77
+            if detect_77(source):
+                add("77fuscator", "77fuscator XOR/LZ77 VM signature", True)
+        except Exception:
+            if re.search(r"77fuscator", source, re.I):
+                add("77fuscator", "77fuscator marker", True)
+
+    # Hercules signatures
+    if re.search(r"Hercules\s+Obfuscator|Protected\s+by\s+Hercules", source, re.I):
+        add("Hercules", "Hercules watermark", True)
+
+    # Clyde signatures
+    if "clydeprotection" in source.lower() or (re.search(r'local\s+_\w+=\(""\)\["\\99\\104', source) and re.search(r'\["\\98\\121\\116\\101"\]', source)):
+        add("Clyde", "Clyde protection signature", True)
+
+    # Ironveil signatures
+    if "Ironveil" in source or (re.search(r'\["[A-Za-z0-9+/=]{16,}"\]', source) and "[10]=((" in source and "[11]=((" in source):
+        add("Ironveil", "Ironveil constant-shuffle signature", True)
+
+    # SnowVeil signatures
+    if "SnowVeil" in source or ("bit32.bxor" in source and "2779993861" in source):
+        add("SnowVeil", "SnowVeil checksum/VM signature", True)
+
+    # Arcway signatures
+    if "Arcway" in source or (re.search(r"if\s+\w+\(\w+\)\s*~=\s*\d{6,12}\s+then\s+error", source) and re.search(r"\*\s*37\s*\+", source)):
+        add("Arcway", "Arcway permutation/adler signature", True)
+
+    # Luau VM v3 signatures
+    if re.search(r"luau\s*vm\s*v3", source, re.I) or ("vm_package" in source and "manifest" in source):
+        add("LuauVMv3", "Luau VM v3 container signature", True)
 
     # WeAreDevs / LuaObfuscator / generic obfuscators
     if re.search(r"wearedevs\.net/obfuscator|WeAreDevs", source, re.I):
@@ -2580,6 +2624,8 @@ class DeobfResult:
     passes_applied: list[str]
     extracted_strings: list[str]
     unwrapped_layers: int
+    tool_used: str | None = None
+    disasm: str = ""
 
 
 def _extract_notable_strings(tokens: list[Token], limit: int = 40) -> list[str]:
@@ -2597,19 +2643,60 @@ def _extract_notable_strings(tokens: list[Token], limit: int = 40) -> list[str]:
     return out
 
 
+def _finish_specialized_result(
+    spec_res: Any,
+    detection: DetectionResult,
+    passes: list[str],
+    unwrapped: int,
+    *,
+    mv_strings: list[str],
+) -> DeobfResult:
+    passes.append(f"tool:{spec_res.tool}")
+    toks = strip_trivia(tokenize(spec_res.source))
+    extracted = _extract_notable_strings(toks)
+    meta_strs = (spec_res.metadata or {}).get("recovered_strings")
+    extra_strs = meta_strs if isinstance(meta_strs, (list, tuple)) else []
+    seen = set(extracted)
+    for s in [*extra_strs, *mv_strings]:
+        if isinstance(s, str) and s not in seen and len(extracted) < 80:
+            seen.add(s)
+            extracted.append(s)
+    detection.extracted_strings = extracted
+    return DeobfResult(
+        source=spec_res.source,
+        detection=detection,
+        passes_applied=passes,
+        extracted_strings=extracted,
+        unwrapped_layers=unwrapped + 1,
+        tool_used=spec_res.tool,
+        disasm=getattr(spec_res, "disasm", "") or "",
+    )
+
+
 def deobfuscate(
     source: str,
     *,
     rename_vars: bool = True,
     format_output: bool = True,
     luau_bin: str | None = None,
+    tool: str | None = None,
 ) -> DeobfResult:
+    from deobfuscators import normalize_tool_name, run_deobfuscator, try_auto_deobfuscate
+
     detection = detect_obfuscator(source)
     passes: list[str] = []
     current = source
     unwrapped = 0
     mv_layers = 0
     mv_strings: list[str] = []
+
+    tool_mode = normalize_tool_name(tool) if tool else "auto"
+
+    if tool_mode not in ("auto", "generic"):
+        spec_res = run_deobfuscator(tool_mode, current, luau_bin=luau_bin)
+        if not spec_res.ok:
+            raise RuntimeError(f"specialized deobfuscator {tool_mode!r} failed: {spec_res.error}")
+        return _finish_specialized_result(spec_res, detection, passes, unwrapped, mv_strings=mv_strings)
 
     if "MoonVeil" in detection.obfuscators and detection.is_vm_obfuscated and luau_bin:
         mv_layers, mv_strings = extract_moonveil_vm_dump(source, luau_bin)
@@ -2618,6 +2705,11 @@ def deobfuscate(
             unwrapped += mv_layers
 
     for _layer in range(8):
+        if tool_mode == "auto":
+            spec_res = try_auto_deobfuscate(current, luau_bin=luau_bin)
+            if spec_res is not None and spec_res.ok and spec_res.source.strip():
+                return _finish_specialized_result(spec_res, detection, passes, unwrapped, mv_strings=mv_strings)
+
         toks = tokenize(current)
 
         # Pass 1: escape sequence decoding
