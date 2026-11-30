@@ -14,6 +14,7 @@ export type RunOptions = {
 	maxInstances: number?,
 	logReads: boolean?,
 	trackUnknown: boolean?,
+	strictMembers: boolean?,
 	emitProtocol: boolean?,
 	marker: string?,
 	executor: boolean?,
@@ -39,6 +40,9 @@ export type RunResult = {
 local rawLoadstring: any = (getfenv(0) :: any).loadstring
 local rawGetfenv: any = getfenv
 local rawSetfenv: any = setfenv
+local rawGetmetatable: any = getmetatable
+local rawSetmetatable: any = setmetatable
+local rawNewproxy: any = newproxy
 local rawDebugInfo: any = debug.info
 local rawDebugTraceback: any = debug.traceback
 local rawPrint = print
@@ -56,7 +60,7 @@ end
 local function runTarget(opts: RunOptions): RunResult
 	local budget = opts.budget or 200_000_000
 	local maxInstances = opts.maxInstances or 200_000
-	local chunkName = "=" .. (opts.name or "target")
+	local chunkName = "=" .. (opts.name or "Script")
 	local marker = opts.marker or "__ENVLOG__"
 
 	local function emit(payload: { [string]: any })
@@ -65,11 +69,30 @@ local function runTarget(opts: RunOptions): RunResult
 		end
 	end
 
+	type TaskItem = {
+		fireAt: number?,
+		fn: any,
+		args: { any },
+		n: number,
+		cancelled: boolean,
+		thread: thread,
+	}
+	local deferredQueue: { TaskItem } = {}
+	local delayedQueue: { TaskItem } = {}
+	local taskCancelled: { [thread]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+	local taskRefByThread: { [thread]: TaskItem } = setmetatable({}, { __mode = "k" }) :: any
+	local totalTaskSteps = 0
+	local targetThread: thread? = nil
+
 	local env = sandbox.create({
 		budget = budget,
 		maxInstances = maxInstances,
 		logReads = opts.logReads,
 		trackUnknown = opts.trackUnknown,
+		strictMembers = opts.strictMembers,
+		hasPendingTasks = function(): boolean
+			return #deferredQueue > 0 or #delayedQueue > 0
+		end,
 		onEvent = if opts.emitProtocol
 			then function(event: sandbox.LogEvent)
 				emit({ type = "event", kind = event.kind, text = event.text })
@@ -90,20 +113,6 @@ local function runTarget(opts: RunOptions): RunResult
 		env.charge(5)
 		return (os.clock() - startClock) + simTime
 	end
-
-	type TaskItem = {
-		fireAt: number?,
-		fn: any,
-		args: { any },
-		n: number,
-		cancelled: boolean,
-		thread: thread,
-	}
-	local deferredQueue: { TaskItem } = {}
-	local delayedQueue: { TaskItem } = {}
-	local taskCancelled: { [thread]: boolean } = setmetatable({}, { __mode = "k" }) :: any
-	local taskRefByThread: { [thread]: TaskItem } = setmetatable({}, { __mode = "k" }) :: any
-	local totalTaskSteps = 0
 
 	local function drainTasks(upToTime: number?, maxCycles: number)
 		local cycles = 0
@@ -136,7 +145,13 @@ local function runTarget(opts: RunOptions): RunResult
 							simTime = item.fireAt
 						end
 						env.charge(50)
-						local ok, err = coroutine.resume(item.thread, table.unpack(item.args, 1, item.n))
+						local ok: boolean
+						local err: any
+						if item.fn == nil then
+							ok, err = coroutine.resume(item.thread, item.args[1], (os.clock() - startClock) + simTime)
+						else
+							ok, err = coroutine.resume(item.thread, table.unpack(item.args, 1, item.n))
+						end
 						if not ok then
 							error(tostring(err), 0)
 						end
@@ -160,6 +175,20 @@ local function runTarget(opts: RunOptions): RunResult
 			dt = 0
 		end
 		local step = math.max(dt, 0.03)
+		local running = coroutine.running()
+		if targetThread ~= nil and running ~= targetThread then
+			local item: TaskItem = {
+				fireAt = simTime + step,
+				fn = nil,
+				args = { step },
+				n = 1,
+				cancelled = false,
+				thread = running,
+			}
+			taskRefByThread[running] = item
+			table.insert(delayedQueue, item)
+			return coroutine.yield()
+		end
 		local targetTime = simTime + step
 		drainTasks(targetTime, 256)
 		if simTime < targetTime then
@@ -182,7 +211,9 @@ local function runTarget(opts: RunOptions): RunResult
 	allowedEnvs[base] = true
 
 	local safeOs = table.freeze({
-		clock = os.clock,
+		clock = function(): number
+			return os.clock() + simTime
+		end,
 		date = os.date,
 		difftime = os.difftime,
 		time = os.time,
@@ -225,6 +256,7 @@ local function runTarget(opts: RunOptions): RunResult
 			or string.match(src, "[/\\]?defaults%.luau$") ~= nil
 			or string.match(src, "[/\\]?enums%.luau$") ~= nil
 			or string.match(src, "[/\\]?json%.luau$") ~= nil
+			or string.match(src, "[/\\]?crypto%.luau$") ~= nil
 			or string.match(src, "[/\\]?executor%.luau$") ~= nil
 	end
 
@@ -276,6 +308,41 @@ local function runTarget(opts: RunOptions): RunResult
 		return table.unpack(out, 1, n)
 	end
 
+	local function resolveStackFrame(co: thread?, startRawLvl: number, targetVirtualLvl: number): (any, string?, number?)
+		local raw = startRawLvl
+		local v = 0
+		while true do
+			local f: any, s: any
+			if co ~= nil then
+				f, s = rawDebugInfo(co, raw, "fs")
+			else
+				f, s = rawDebugInfo(raw, "fs")
+			end
+			if not f or isBottomHarness(f, s) then
+				return nil, nil, nil
+			end
+			local nf: any, ns: any
+			if co ~= nil then
+				nf, ns = rawDebugInfo(co, raw + 1, "fs")
+			else
+				nf, ns = rawDebugInfo(raw + 1, "fs")
+			end
+			if s == "[C]" and f == error and nf and not isBottomHarness(nf, ns) and isHostFunc(nf, ns) then
+				raw += 1
+				continue
+			end
+			if isHostFunc(f, s) and nf and not isBottomHarness(nf, ns) and isHostFunc(nf, ns) then
+				raw += 1
+				continue
+			end
+			v += 1
+			if v == targetVirtualLvl then
+				return f, s, raw
+			end
+			raw += 1
+		end
+	end
+
 	local safeInfo: (...any) -> ...any
 	safeInfo = function(arg1: any, arg2: any, arg3: any): ...any
 		if type(arg1) == "function" then
@@ -283,7 +350,7 @@ local function runTarget(opts: RunOptions): RunResult
 			local opts = arg2
 			local _ = rawDebugInfo(fn, opts)
 			if isHostFunc(fn, nil) then
-				return maskedInfo(fn, opts, "")
+				return maskedInfo(fn, opts, env.cFuncNames[fn] or "")
 			end
 			return rawDebugInfo(fn, opts)
 		elseif type(arg1) == "thread" then
@@ -298,15 +365,15 @@ local function runTarget(opts: RunOptions): RunResult
 			if isSelf and lvl == 0 then
 				return maskedInfo(safeInfo, opts, "info")
 			end
-			local effLvl = if isSelf then lvl + 1 else lvl
-			local f, s = rawDebugInfo(co, effLvl, "fs")
-			if not f or isBottomHarness(f, s) then
+			local startLvl = if isSelf then 3 else 1
+			local f, s, rawLvl = resolveStackFrame(co, startLvl, lvl)
+			if not f or not rawLvl then
 				return
 			end
 			if isHostFunc(f, s) then
 				return maskedInfo(f, opts, "")
 			end
-			return rawDebugInfo(co, effLvl, opts)
+			return rawDebugInfo(co, if isSelf then rawLvl - 1 else rawLvl, opts)
 		else
 			local lvl = arg1
 			local opts = arg2
@@ -317,15 +384,14 @@ local function runTarget(opts: RunOptions): RunResult
 			if lvl == 0 then
 				return maskedInfo(safeInfo, opts, "info")
 			end
-			local effLvl = lvl + 1
-			local f, s = rawDebugInfo(effLvl, "fs")
-			if not f or isBottomHarness(f, s) then
+			local f, s, rawLvl = resolveStackFrame(nil, 3, lvl)
+			if not f or not rawLvl then
 				return
 			end
 			if isHostFunc(f, s) then
 				return maskedInfo(f, opts, "")
 			end
-			return rawDebugInfo(effLvl, opts)
+			return rawDebugInfo(rawLvl - 1, opts)
 		end
 	end
 
@@ -474,11 +540,162 @@ local function runTarget(opts: RunOptions): RunResult
 			return nil, "loadstring is not available in this Luau runtime"
 		end
 		local loadFn = rawLoadstring :: (string, string) -> (((...any) -> ...any)?, string?)
-		local fn, err = loadFn(code, name or "=loadstring")
+		local fn, err = loadFn(code, name or "=Script")
 		if fn then
 			rawSetfenv(fn, base)
 		end
 		return fn, err
+	end
+
+	local rawMeta: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
+	local newproxyLockedMeta: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
+	local readonlyShadow: { [any]: { [any]: any } } = setmetatable({}, { __mode = "k" }) :: any
+
+	local function safeGetmetatable(obj: any): any
+		if type(obj) == "string" then
+			return "The metatable is locked"
+		end
+		if newproxyLockedMeta[obj] ~= nil then
+			return newproxyLockedMeta[obj]
+		end
+		local rm = rawMeta[obj]
+		if rm ~= nil then
+			if type(rm) == "table" and rm.__metatable ~= nil then
+				return rm.__metatable
+			end
+			return rm
+		end
+		if readonlyShadow[obj] ~= nil then
+			return nil
+		end
+		return rawGetmetatable(obj)
+	end
+
+	local function wrapProtectedMeta(userMt: { [any]: any }): { [any]: any }
+		local proxyMt: { [any]: any } = {}
+		for mk, mv in userMt do
+			if mk ~= "__metatable" then
+				proxyMt[mk] = mv
+			end
+		end
+		return proxyMt
+	end
+
+	local function safeSetmetatable(tbl: any, mt: any): any
+		if type(tbl) ~= "table" then
+			error("invalid argument #1 to 'setmetatable' (table expected, got " .. env.typeof_fn(tbl) .. ")", 0)
+		end
+		if readonlyShadow[tbl] ~= nil then
+			error("attempt to modify a readonly table", 0)
+		end
+		if mt ~= nil and type(mt) ~= "table" then
+			error("invalid argument #2 to 'setmetatable' (nil or table expected, got " .. env.typeof_fn(mt) .. ")", 0)
+		end
+		local curRm = rawMeta[tbl]
+		if type(curRm) == "table" and curRm.__metatable ~= nil then
+			error("cannot change a protected metatable", 0)
+		end
+		local curNative = rawGetmetatable(tbl)
+		if curNative ~= nil and type(curNative) ~= "table" then
+			error("cannot change a protected metatable", 0)
+		end
+		if type(mt) == "table" and mt.__metatable ~= nil then
+			rawMeta[tbl] = mt
+			rawSetmetatable(tbl, wrapProtectedMeta(mt))
+			return tbl
+		end
+		rawMeta[tbl] = mt
+		return rawSetmetatable(tbl, mt)
+	end
+
+	local function safeNewproxy(withMeta: any?): any
+		if withMeta == nil or withMeta == false then
+			return rawNewproxy(false)
+		end
+		if type(withMeta) == "userdata" then
+			local sourceVmt = rawMeta[withMeta]
+			local u = rawNewproxy(true)
+			if sourceVmt ~= nil then
+				local realMt = rawGetmetatable(u)
+				local cloneVmt = table.clone(sourceVmt)
+				rawMeta[u] = cloneVmt
+				-- Share or copy metamethod setup
+				for mk, mv in cloneVmt do
+					if mk ~= "__metatable" and mk ~= "__namecall" then
+						realMt[mk] = mv
+					end
+				end
+			end
+			return u
+		end
+		if withMeta ~= true then
+			error("invalid argument #1 to 'newproxy' (boolean or userdata expected)", 0)
+		end
+		local u = rawNewproxy(true)
+		local realMt = rawGetmetatable(u)
+		local shadow: { [any]: any } = {}
+		local storedNamecall: any = nil
+		local storedIndex: any = nil
+
+		realMt.__index = function(self: any, k: any): any
+			if storedIndex ~= nil then
+				if type(storedIndex) == "table" then
+					local v = storedIndex[k]
+					if v ~= nil then
+						if type(v) == "function" then
+							return function(s: any, ...: any): ...any
+								env.setNamecallMethod(tostring(k))
+								return (v :: (...any) -> ...any)(s, ...)
+							end
+						end
+						return v
+					end
+				elseif type(storedIndex) == "function" then
+					local res = (storedIndex :: (...any) -> any)(self, k)
+					if res ~= nil then
+						if type(res) == "function" then
+							return function(s: any, ...: any): ...any
+								env.setNamecallMethod(tostring(k))
+								return (res :: (...any) -> ...any)(s, ...)
+							end
+						end
+						return res
+					end
+				end
+			end
+			if storedNamecall ~= nil then
+				local mName = tostring(k)
+				return function(s: any, ...: any): ...any
+					env.setNamecallMethod(mName)
+					return (storedNamecall :: (...any) -> ...any)(s, ...)
+				end
+			end
+			error(`attempt to index userdata with '{tostring(k)}'`, 0)
+		end
+
+		local vmt: { [any]: any } = {}
+		rawSetmetatable(vmt, {
+			__index = function(_t: any, k: any): any
+				return shadow[k]
+			end,
+			__newindex = function(_t: any, k: any, v: any)
+				shadow[k] = v
+				if k == "__namecall" then
+					storedNamecall = v
+				elseif k == "__index" then
+					storedIndex = v
+				elseif k == "__metatable" then
+					newproxyLockedMeta[u] = v
+				else
+					realMt[k] = v
+				end
+			end,
+			__iter = function(): (any, any)
+				return next, shadow
+			end,
+		})
+		rawMeta[u] = vmt
+		return u
 	end
 
 	local moduleCache: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
@@ -505,8 +722,12 @@ local function runTarget(opts: RunOptions): RunResult
 				moduleCache[target] = res
 				return res
 			end
+			return nil
 		end
-		return nil
+		if type(target) == "number" then
+			return nil
+		end
+		error("Attempted to call require with invalid argument(s).", 0)
 	end
 
 	local taskLib: { [string]: any }
@@ -583,31 +804,113 @@ local function runTarget(opts: RunOptions): RunResult
 		desynchronize = function() end,
 	}
 
+	local function safeIpairs(...: any): ...any
+		if select("#", ...) < 1 then
+			error("missing argument #1 to 'ipairs' (table expected)", 0)
+		end
+		local t = ...
+		if type(t) ~= "table" then
+			error(`invalid argument #1 to 'ipairs' (table expected, got {env.typeof_fn(t)})`, 0)
+		end
+		local sh = readonlyShadow[t]
+		return ipairs(sh or t)
+	end
+	local function safePairs(...: any): ...any
+		if select("#", ...) < 1 then
+			error("missing argument #1 to 'pairs' (table expected)", 0)
+		end
+		local t = ...
+		if type(t) ~= "table" then
+			error(`invalid argument #1 to 'pairs' (table expected, got {env.typeof_fn(t)})`, 0)
+		end
+		local sh = readonlyShadow[t]
+		return pairs(sh or t)
+	end
+	local function safeNext(...: any): ...any
+		if select("#", ...) < 1 then
+			error("missing argument #1 to 'next' (table expected)", 0)
+		end
+		local t, k = ...
+		if type(t) ~= "table" then
+			error(`invalid argument #1 to 'next' (table expected, got {env.typeof_fn(t)})`, 0)
+		end
+		local sh = readonlyShadow[t]
+		return next(sh or t, k)
+	end
+	local function safeRawget(...: any): any
+		local n = select("#", ...)
+		if n < 1 then
+			error("missing argument #1 to 'rawget' (table expected)", 0)
+		elseif n < 2 then
+			error("missing argument #2 to 'rawget'", 0)
+		end
+		local t, k = ...
+		if type(t) ~= "table" then
+			error(`invalid argument #1 to 'rawget' (table expected, got {env.typeof_fn(t)})`, 0)
+		end
+		local sh = readonlyShadow[t]
+		return rawget(sh or t, k)
+	end
+	local function safeRawlen(...: any): number
+		if select("#", ...) < 1 then
+			error("missing argument #1 to 'rawlen' (table or string expected)", 0)
+		end
+		local t = ...
+		if type(t) == "table" then
+			local sh = readonlyShadow[t]
+			return rawlen(sh or t)
+		elseif type(t) == "string" then
+			return rawlen(t)
+		end
+		error(`invalid argument #1 to 'rawlen' (table or string expected, got {env.typeof_fn(t)})`, 0)
+	end
+	local function safeRawset(...: any): any
+		local n = select("#", ...)
+		if n < 1 then
+			error("missing argument #1 to 'rawset' (table expected)", 0)
+		elseif n < 2 then
+			error("missing argument #2 to 'rawset'", 0)
+		elseif n < 3 then
+			error("missing argument #3 to 'rawset'", 0)
+		end
+		local t, k, v = ...
+		if type(t) ~= "table" then
+			error(`invalid argument #1 to 'rawset' (table expected, got {env.typeof_fn(t)})`, 0)
+		end
+		if readonlyShadow[t] ~= nil then
+			error("attempt to modify a readonly table", 0)
+		end
+		if k == nil then
+			error("table index is nil", 0)
+		end
+		return rawset(t, k, v)
+	end
+
 	-- Populate strictly whitelisted sandbox globals
 	local safeBase: { [string]: any } = {
 		assert = assert,
 		error = error,
 		getfenv = safeGetfenv,
 		setfenv = safeSetfenv,
-		getmetatable = getmetatable,
-		setmetatable = setmetatable,
-		ipairs = ipairs,
-		pairs = pairs,
-		next = next,
+		getmetatable = safeGetmetatable,
+		setmetatable = safeSetmetatable,
+		ipairs = safeIpairs,
+		pairs = safePairs,
+		next = safeNext,
 		pcall = pcall,
 		ypcall = pcall,
 		xpcall = xpcall,
 		rawequal = rawequal,
-		rawget = rawget,
-		rawlen = rawlen,
-		rawset = rawset,
+		rawget = safeRawget,
+		rawlen = safeRawlen,
+		rawset = safeRawset,
 		select = select,
 		tonumber = tonumber,
 		tostring = tostring,
 		type = type,
 		typeof = env.typeof_fn,
 		unpack = table.unpack,
-		newproxy = newproxy,
+		newproxy = safeNewproxy,
 		gcinfo = gcinfo,
 		collectgarbage = function(opt: string?): any
 			env.charge(10)
@@ -672,11 +975,19 @@ local function runTarget(opts: RunOptions): RunResult
 		SharedTable = env.SharedTable,
 		DateTime = env.DateTime,
 		SecurityCapabilities = env.SecurityCapabilities,
+		Font = env.Font,
+		Content = env.Content,
+		Path2DControlPoint = env.Path2DControlPoint,
 		print = env.print_fn,
 		warn = env.warn_fn,
 		tick = currentTick,
 		time = currentTime,
 		elapsedTime = currentTime,
+		ElapsedTime = currentTime,
+		settings = env.settings_fn,
+		UserSettings = env.UserSettings_fn,
+		Version = env.version_fn,
+		version = env.version_fn,
 		wait = waitFn,
 		spawn = taskLib.spawn,
 		delay = function(sec: number, fn: any)
@@ -688,11 +999,12 @@ local function runTarget(opts: RunOptions): RunResult
 	for k, v in safeBase do
 		base[k] = v
 	end
-	base._G = base
+	local sharedG: { [any]: any } = {}
+	base._G = sharedG
 
 	if opts.executor ~= false then
 		local renv: { [string]: any } = table.clone(base)
-		renv._G = renv
+		renv._G = sharedG
 		allowedEnvs[renv] = true
 		executor.install({
 			env = env,
@@ -703,6 +1015,11 @@ local function runTarget(opts: RunOptions): RunResult
 			rawDebugInfo = rawDebugInfo,
 			rawGetfenv = rawGetfenv,
 			rawSetfenv = rawSetfenv,
+			rawMeta = rawMeta,
+			readonlyShadow = readonlyShadow,
+			rawGetmetatable = rawGetmetatable,
+			rawSetmetatable = rawSetmetatable,
+			safeSetmetatable = safeSetmetatable,
 			safeLoadstring = safeLoadstring,
 			isHostFunc = isHostFunc,
 			executorName = opts.executorName,
@@ -770,8 +1087,8 @@ local function runTarget(opts: RunOptions): RunResult
 	runBodyFn = runBody
 
 	-- Run inside an isolated coroutine so getfenv() stack walks cannot see host frames
-	local targetThread = coroutine.create(runBody)
-	local ok, runErr = coroutine.resume(targetThread)
+	targetThread = coroutine.create(runBody)
+	local ok, runErr = coroutine.resume(targetThread :: thread)
 	env.endExecution()
 
 	local runtimeError: string? = if ok then nil else tostring(runErr)

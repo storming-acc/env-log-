@@ -91,7 +91,10 @@ SUPERCLASS.AudioStreamWriter = "Instance"
 SUPERCLASS.AudioTextToSpeech = "Instance"
 SUPERCLASS.AudioTremolo = "Instance"
 SUPERCLASS.AudioWindSynthesizer = "Instance"
+SUPERCLASS.AuroraScript = "LuaSourceContainer"
 SUPERCLASS.AuroraScriptObject = "Instance"
+SUPERCLASS.AuroraScriptService = "Instance"
+SUPERCLASS.AuroraService = "Instance"
 SUPERCLASS.AvatarAbilityRules = "Instance"
 SUPERCLASS.AvatarAccessoryRules = "Instance"
 SUPERCLASS.AvatarAnimationRules = "Instance"
@@ -422,6 +425,8 @@ SUPERCLASS.IntValue = "ValueBase"
 SUPERCLASS.IntegrityService = "Instance"
 SUPERCLASS.IntentService = "Instance"
 SUPERCLASS.InternalMessagingService = "Instance"
+SUPERCLASS.InternalSyncItem = "Instance"
+SUPERCLASS.InternalSyncService = "Instance"
 SUPERCLASS.InternalMessagingServiceVerifier = "Instance"
 SUPERCLASS.IntersectOperation = "PartOperation"
 SUPERCLASS.InventoryPages = "Pages"
@@ -1023,6 +1028,7 @@ CREATABLE.AudioStreamWriter = true
 CREATABLE.AudioTextToSpeech = true
 CREATABLE.AudioTremolo = true
 CREATABLE.AudioWindSynthesizer = true
+CREATABLE.AuroraScript = true
 CREATABLE.AvatarAbilityRules = true
 CREATABLE.AvatarAccessoryRules = true
 CREATABLE.AvatarAnimationRules = true
@@ -1149,6 +1155,7 @@ CREATABLE.InputBinding = true
 CREATABLE.InputContext = true
 CREATABLE.IntConstrainedValue = true
 CREATABLE.IntValue = true
+CREATABLE.InternalSyncItem = true
 CREATABLE.IntersectOperation = true
 CREATABLE.Keyframe = true
 CREATABLE.KeyframeMarker = true
@@ -1407,7 +1414,11 @@ def("BasePart", function(enum, M): { [string]: any }
 end)
 
 def("Part", function(enum): { [string]: any }
-	return { Shape = enum("PartType", "Block") }
+	return {
+		Shape = enum("PartType", "Block"),
+		TopSurface = enum("SurfaceType", "Studs"),
+		BottomSurface = enum("SurfaceType", "Inlet"),
+	}
 end)
 
 def("MeshPart", function(): { [string]: any }
@@ -1448,9 +1459,25 @@ end)
 
 def("Workspace", function(): { [string]: any }
 	return {
-		Gravity = 196.2,
+		Gravity = 196.1999969482422,
 		FallenPartsDestroyHeight = -500,
+		DistributedGameTime = 0,
 		StreamingEnabled = false,
+		CurrentCamera = nil,
+		Terrain = nil,
+	}
+end)
+
+def("Terrain", function(enum, M): { [string]: any }
+	return {
+		Material = enum("Material", "Plastic"),
+		Anchored = true,
+		Locked = true,
+		WaterColor = M.Color3.fromRGB(12, 84, 92),
+		WaterReflectance = 1,
+		WaterTransparency = 0.3,
+		WaterWaveSize = 0.15,
+		WaterWaveSpeed = 10,
 	}
 end)
 
@@ -1471,17 +1498,17 @@ def("Humanoid", function(enum, M): { [string]: any }
 	return {
 		WalkSpeed = 16,
 		JumpPower = 50,
-		JumpHeight = 7.2,
+		JumpHeight = 7.199999809265137,
 		UseJumpPower = true,
 		Health = 100,
 		MaxHealth = 100,
 		AutoRotate = true,
-		HipHeight = 2,
+		HipHeight = 0,
 		HealthDisplayDistance = 100,
 		NameDisplayDistance = 100,
 		DisplayDistanceType = enum("HumanoidDisplayDistanceType", "Viewer"),
 		AutoJumpEnabled = true,
-		RigType = enum("HumanoidRigType", "R15"),
+		RigType = enum("HumanoidRigType", "R6"),
 		Sit = false,
 		PlatformStand = false,
 		MoveDirection = M.Vector3.zero,
@@ -1757,14 +1784,200 @@ def("DataModelMesh", function(_enum, M): { [string]: any }
 	return { Scale = M.Vector3.one, Offset = M.Vector3.zero }
 end)
 
-def("Player", function(): { [string]: any }
+def("Player", function(_enum, M): { [string]: any }
 	return {
 		UserId = 1,
 		DisplayName = "Player",
 		AccountAge = 1000,
 		Neutral = true,
 		Team = nil,
+		TeamColor = M.BrickColor.White(),
 		Character = nil,
+	}
+end)
+
+def("Lighting", function(enum, M): { [string]: any }
+	return {
+		ClockTime = 14,
+		TimeOfDay = "14:00:00",
+		Brightness = 2,
+		Ambient = M.Color3.fromRGB(138, 138, 138),
+		OutdoorAmbient = M.Color3.fromRGB(127, 127, 127),
+		ColorShift_Bottom = M.Color3.new(0, 0, 0),
+		ColorShift_Top = M.Color3.new(0, 0, 0),
+		FogColor = M.Color3.fromRGB(191, 191, 191),
+		FogStart = 0,
+		FogEnd = 100000,
+		GeographicLatitude = 41.733,
+		GlobalShadows = true,
+		ExposureCompensation = 0,
+		Technology = enum("Technology", "ShadowMap"),
+	}
+end)
+
+def("HttpService", function(): { [string]: any }
+	return { HttpEnabled = false }
+end)
+
+def("GuiService", function(): { [string]: any }
+	return {
+		SelectedObject = nil,
+		GuiNavigationEnabled = true,
+		MenuIsOpen = false,
+		AutoSelectGuiEnabled = true,
+		CoreGuiNavigationEnabled = true,
+	}
+end)
+
+def("UserInputService", function(enum): { [string]: any }
+	return {
+		KeyboardEnabled = true,
+		MouseEnabled = true,
+		TouchEnabled = false,
+		GamepadEnabled = false,
+		AccelerometerEnabled = false,
+		GyroscopeEnabled = false,
+		VREnabled = false,
+		MouseDeltaSensitivity = 1,
+		MouseIconEnabled = true,
+		MouseBehavior = enum("MouseBehavior", "Default"),
+	}
+end)
+
+def("Stats", function(): { [string]: any }
+	return {
+		HeartbeatTimeMs = 16.666,
+		PhysicsStepTimeMs = 4.16,
+		InstanceCount = 42,
+		DataSendKbps = 1.5,
+		DataReceiveKbps = 4.2,
+		ContactsCount = 0,
+		MovingPrimitivesCount = 0,
+		PrimitivesCount = 10,
+		RenderCPUFrameTimeMs = 4.5,
+		RenderGPUFrameTimeMs = 6.2,
+	}
+end)
+
+def("LocalizationService", function(): { [string]: any }
+	return {
+		RobloxLocaleId = "en-us",
+		SystemLocaleId = "en-us",
+	}
+end)
+
+def("TextChatService", function(enum): { [string]: any }
+	return {
+		ChatVersion = enum("ChatVersion", "TextChatService"),
+		CreateDefaultTextChannels = true,
+		CreateDefaultCommands = true,
+	}
+end)
+
+def("Mouse", function(_enum, M): { [string]: any }
+	return {
+		X = 0,
+		Y = 0,
+		ViewSizeX = 1920,
+		ViewSizeY = 1080,
+		Hit = M.CFrame.identity,
+		Origin = M.CFrame.identity,
+		Target = nil,
+		TargetFilter = nil,
+		TargetSurface = 0,
+		UnitRay = M.Ray.new(M.Vector3.zero, M.Vector3.new(0, 0, -1)),
+		Icon = "",
+	}
+end)
+
+def("FloatCurve", function(): { [string]: any }
+	return { Length = 0 }
+end)
+
+def("Path2D", function(_enum, M): { [string]: any }
+	return {
+		Visible = true,
+		Transparency = 0,
+		Thickness = 1,
+		Closed = false,
+		Color3 = M.Color3.new(1, 1, 1),
+		ZIndex = 1,
+		SelectedControlPoint = 0,
+		SelectedControlPointData = M.Path2DControlPoint.new(),
+	}
+end)
+
+def("RenderSettings", function(enum): { [string]: any }
+	return {
+		QualityLevel = enum("QualityLevel", "Level01"),
+		GraphicsMode = enum("GraphicsMode", "Automatic"),
+		EditQualityLevel = enum("QualityLevel", "Automatic"),
+		MeshPartDetailLevel = enum("MeshPartDetailLevel", "DistanceBased"),
+		FrameRateManager = 0,
+		ReloadAssets = false,
+	}
+end)
+
+def("NetworkSettings", function(): { [string]: any }
+	return {
+		IncomingReplicationLag = 0,
+		PrintEvents = false,
+		PrintJoinSizeBreakdown = false,
+		PrintPhysicsErrors = false,
+		PrintStreamInstanceQuota = false,
+	}
+end)
+
+def("PhysicsSettings", function(): { [string]: any }
+	return {
+		AllowSleep = true,
+		AreAnchorsShown = false,
+		AreAssembliesShown = false,
+		AreAwakePartsHighlighted = false,
+		AreBodyTypesShown = false,
+		AreContactIslandsShown = false,
+		AreContactPointsShown = false,
+		AreJointCoordinatesShown = false,
+		AreMechanismsShown = false,
+		AreModelCoordsShown = false,
+		AreNonAnchoredPartsShown = false,
+		AreOwnersShown = false,
+		ArePartCoordsShown = false,
+		AreRegionsShown = false,
+		AreTerrainForcesShown = false,
+		AreTimestepsShown = false,
+		AreUnalignedPartsShown = false,
+		AreWorldCoordsShown = false,
+		DisableCSGv2 = false,
+		IsReceiveAgeShown = false,
+		IsTreeShown = false,
+		PhysicsEnvironmentalThrottle = 0,
+		ShowDecompositionGeometry = false,
+	}
+end)
+
+def("DebugSettings", function(): { [string]: any }
+	return {
+		ErrorReporting = 0,
+		IsFmodProfilingEnabled = false,
+		IsScriptStackTracingEnabled = false,
+		ReportSoundWarnings = false,
+		TickCountPreciseOverride = 0,
+	}
+end)
+
+def("UserGameSettings", function(enum, M): { [string]: any }
+	return {
+		GraphicsQualityLevel = 3,
+		SavedQualityLevel = enum("SavedQualitySetting", "QualityLevel1"),
+		MouseSensitivity = 1,
+		Fullscreen = false,
+		CameraMode = enum("CustomCameraMode", "Default"),
+		RotationType = enum("RotationType", "MovementRelative"),
+		ControlMode = enum("ControlMode", "Classic"),
+		MouseSensitivityFirstPerson = M.Vector2.new(1, 1),
+		MouseSensitivityThirdPerson = M.Vector2.new(1, 1),
+		MasterVolume = 1,
 	}
 end)
 
@@ -1778,6 +1991,48 @@ def("DataModel", function(enum): { [string]: any }
 		CreatorType = enum("CreatorType", "User"),
 	}
 end)
+
+local NULLABLE_PROPS: { [string]: { [string]: boolean } } = {
+	BindableFunction = { OnInvoke = true },
+	RemoteFunction = { OnClientInvoke = true, OnServerInvoke = true },
+	ObjectValue = { Value = true },
+	Player = { Team = true, RespawnLocation = true, ReplicationFocus = true, Character = true },
+	GuiService = { SelectedObject = true, SelectedCoreObject = true },
+	Camera = { CameraSubject = true },
+	Humanoid = { SeatPart = true },
+	Constraint = { Attachment0 = true, Attachment1 = true },
+	WeldConstraint = { Part0 = true, Part1 = true },
+	JointInstance = { Part0 = true, Part1 = true },
+	Model = { PrimaryPart = true },
+	Sound = { SoundGroup = true },
+	GuiObject = {
+		SelectionImageObject = true,
+		NextSelectionDown = true,
+		NextSelectionLeft = true,
+		NextSelectionRight = true,
+		NextSelectionUp = true,
+	},
+	Workspace = { CurrentCamera = true },
+	Players = { LocalPlayer = true },
+}
+
+function defaults.hasNullableProp(className: string, propName: string): boolean
+	local cur: string? = className
+	local guard = 0
+	while cur and guard < 24 do
+		local tbl = NULLABLE_PROPS[cur]
+		if tbl and tbl[propName] then
+			return true
+		end
+		cur = SUPERCLASS[cur]
+		guard += 1
+	end
+	return false
+end
+
+function defaults.hasClass(className: string): boolean
+	return className == "Instance" or className == "Object" or SUPERCLASS[className] ~= nil
+end
 
 function defaults.build(className: string, enumFn: (string, string) -> any, M: any): { [string]: any }
 	local chain: { string } = {}

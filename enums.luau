@@ -672,6 +672,7 @@ local ALIASES: { [string]: { [string]: string } } = {
 	RaycastFilterType = { Whitelist = "Include", Blacklist = "Exclude" },
 	Font = { GothamSemibold = "GothamMedium" },
 	KeyCode = { Unknown = "None" },
+	DomainType = { EXPERIENCE = "Experience", OAUTH = "OAuth" },
 }
 
 return {

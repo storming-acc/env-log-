@@ -93,6 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--log-unknown", action="store_true", help="Include unknown Instance property accesses in SUMMARY")
     ap.add_argument("--no-summary", action="store_true", help="Suppress SUMMARY output on stderr")
     ap.add_argument("--strict-exit", action="store_true", help="Exit with code 1 if the script throws a runtime error")
+    ap.add_argument("--strict-members", action="store_true", help="Error on unknown Instance member accesses (Roblox strict mode)")
     exec_group = ap.add_mutually_exclusive_group()
     exec_group.add_argument("--executor", dest="executor", action="store_true", help="Enable Roblox executor (UNC) globals and in-memory virtual FS (default)")
     exec_group.add_argument("--no-executor", dest="executor", action="store_false", help="Run in standard Roblox client mode without executor globals")
@@ -209,6 +210,7 @@ def run_envlog(args: argparse.Namespace) -> int:
                     f"\tmaxInstances = {int(args.max_instances)},",
                     f"\tlogReads = {'true' if args.log_reads else 'false'},",
                     f"\ttrackUnknown = {'true' if (args.json or args.log_unknown) else 'false'},",
+                    f"\tstrictMembers = {'true' if args.strict_members else 'false'},",
                     "\temitProtocol = true,",
                     f"\tmarker = {encode_luau_str(marker)},",
                     f"\texecutor = {'true' if args.executor else 'false'},",

@@ -2,6 +2,8 @@
 --!nolint DeprecatedApi
 -- executor.luau: Opt-in virtual Roblox executor (UNC) environment layered on top of the sandbox.
 
+local crypto = require("./crypto")
+
 local executor = {}
 
 export type ExecutorContext = {
@@ -13,6 +15,11 @@ export type ExecutorContext = {
 	rawDebugInfo: (...any) -> ...any,
 	rawGetfenv: (any) -> any,
 	rawSetfenv: (any, any) -> any,
+	rawMeta: { [any]: any },
+	readonlyShadow: { [any]: { [any]: any } },
+	rawGetmetatable: (any) -> any,
+	rawSetmetatable: (any, any) -> any,
+	safeSetmetatable: (any, any) -> any,
 	safeLoadstring: (string, string?) -> (((...any) -> ...any)?, string?),
 	isHostFunc: (any, any?) -> boolean,
 	executorName: string?,
@@ -32,267 +39,33 @@ local function escapeStr(s: string): string
 	return '"' .. out .. '"'
 end
 
--- ============================================================================
--- Pure-Luau RFC 4648 Base64
--- ============================================================================
-local B64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local B64_DEC: { [number]: number } = {}
-for i = 1, 64 do
-	B64_DEC[string.byte(B64_ALPHA, i)] = i - 1
-end
-
 local function base64Encode(data: string): string
-	local len = #data
-	if len == 0 then
-		return ""
-	end
-	local out = table.create(math.ceil(len / 3) * 4)
-	local idx = 1
-	local i = 1
-	while i <= len do
-		local b1 = string.byte(data, i)
-		local b2 = if i + 1 <= len then string.byte(data, i + 1) else 0
-		local b3 = if i + 2 <= len then string.byte(data, i + 2) else 0
-		local triple = bit32.bor(bit32.lshift(b1, 16), bit32.lshift(b2, 8), b3)
-		local c1 = bit32.rshift(triple, 18) + 1
-		local c2 = bit32.band(bit32.rshift(triple, 12), 63) + 1
-		local c3 = bit32.band(bit32.rshift(triple, 6), 63) + 1
-		local c4 = bit32.band(triple, 63) + 1
-		out[idx] = string.sub(B64_ALPHA, c1, c1)
-		out[idx + 1] = string.sub(B64_ALPHA, c2, c2)
-		out[idx + 2] = if i + 1 <= len then string.sub(B64_ALPHA, c3, c3) else "="
-		out[idx + 3] = if i + 2 <= len then string.sub(B64_ALPHA, c4, c4) else "="
-		idx += 4
-		i += 3
-	end
-	return table.concat(out)
+	return crypto.base64Encode(data)
 end
 
 local function base64Decode(data: string): string
-	local clean = (string.gsub(data, "%s+", ""))
-	local len = #clean
-	if len == 0 then
-		return ""
-	end
-	local out = table.create(math.ceil(len / 4) * 3)
-	local idx = 1
-	local i = 1
-	while i <= len do
-		local a = B64_DEC[string.byte(clean, i) or 0] or 0
-		local b = B64_DEC[string.byte(clean, i + 1) or 0] or 0
-		local cChar = string.byte(clean, i + 2)
-		local dChar = string.byte(clean, i + 3)
-		local c = if cChar and cChar ~= 61 then (B64_DEC[cChar] or 0) else 0
-		local d = if dChar and dChar ~= 61 then (B64_DEC[dChar] or 0) else 0
-		local triple = bit32.bor(bit32.lshift(a, 18), bit32.lshift(b, 12), bit32.lshift(c, 6), d)
-		out[idx] = string.char(bit32.band(bit32.rshift(triple, 16), 255))
-		idx += 1
-		if cChar and cChar ~= 61 then
-			out[idx] = string.char(bit32.band(bit32.rshift(triple, 8), 255))
-			idx += 1
-		end
-		if dChar and dChar ~= 61 then
-			out[idx] = string.char(bit32.band(triple, 255))
-			idx += 1
-		end
-		i += 4
-	end
-	return table.concat(out)
+	return crypto.base64Decode(data, false)
 end
-
--- ============================================================================
--- Pure-Luau SHA-256
--- ============================================================================
-local SHA256_K = {
-	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-	0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-	0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-	0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-	0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-}
 
 local function sha256Hex(msg: string): string
-	local len = #msg
-	local bitLen = len * 8
-	local padZero = (55 - len) % 64
-	local padded = msg .. "\128" .. string.rep("\0", padZero)
-	local hi = math.floor(bitLen / 4294967296)
-	local lo = bitLen % 4294967296
-	local lenBytes = string.char(
-		bit32.band(bit32.rshift(hi, 24), 255),
-		bit32.band(bit32.rshift(hi, 16), 255),
-		bit32.band(bit32.rshift(hi, 8), 255),
-		bit32.band(hi, 255),
-		bit32.band(bit32.rshift(lo, 24), 255),
-		bit32.band(bit32.rshift(lo, 16), 255),
-		bit32.band(bit32.rshift(lo, 8), 255),
-		bit32.band(lo, 255)
-	)
-	local full = padded .. lenBytes
-
-	local h0, h1, h2, h3, h4, h5, h6, h7 =
-		0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-		0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-
-	local w = table.create(64, 0)
-	local band, bxor, rrotate, rshift = bit32.band, bit32.bxor, bit32.rrotate, bit32.rshift
-
-	for offset = 1, #full, 64 do
-		for i = 1, 16 do
-			local p = offset + (i - 1) * 4
-			local b1, b2, b3, b4 = string.byte(full, p, p + 3)
-			w[i] = bit32.bor(bit32.lshift(b1, 24), bit32.lshift(b2, 16), bit32.lshift(b3, 8), b4)
-		end
-		for i = 17, 64 do
-			local v15 = w[i - 15]
-			local v2 = w[i - 2]
-			local s0 = bxor(rrotate(v15, 7), rrotate(v15, 18), rshift(v15, 3))
-			local s1 = bxor(rrotate(v2, 17), rrotate(v2, 19), rshift(v2, 10))
-			w[i] = (w[i - 16] + s0 + w[i - 7] + s1) % 4294967296
-		end
-
-		local a, b, c, d, e, f, g, h = h0, h1, h2, h3, h4, h5, h6, h7
-		for i = 1, 64 do
-			local S1 = bxor(rrotate(e, 6), rrotate(e, 11), rrotate(e, 25))
-			local ch = bxor(band(e, f), band(bit32.bnot(e), g))
-			local temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) % 4294967296
-			local S0 = bxor(rrotate(a, 2), rrotate(a, 13), rrotate(a, 22))
-			local maj = bxor(band(a, b), band(a, c), band(b, c))
-			local temp2 = (S0 + maj) % 4294967296
-
-			h = g
-			g = f
-			f = e
-			e = (d + temp1) % 4294967296
-			d = c
-			c = b
-			b = a
-			a = (temp1 + temp2) % 4294967296
-		end
-
-		h0 = (h0 + a) % 4294967296
-		h1 = (h1 + b) % 4294967296
-		h2 = (h2 + c) % 4294967296
-		h3 = (h3 + d) % 4294967296
-		h4 = (h4 + e) % 4294967296
-		h5 = (h5 + f) % 4294967296
-		h6 = (h6 + g) % 4294967296
-		h7 = (h7 + h) % 4294967296
-	end
-
-	return string.format("%08x%08x%08x%08x%08x%08x%08x%08x", h0, h1, h2, h3, h4, h5, h6, h7)
+	return crypto.sha256Hex(msg)
 end
 
-local function hexToBytes(hex: string): string
-	local out = table.create(#hex // 2)
-	local idx = 1
-	for i = 1, #hex, 2 do
-		out[idx] = string.char(tonumber(string.sub(hex, i, i + 1), 16) or 0)
-		idx += 1
+local function hexEncodeStr(data: string): string
+	local out = table.create(#data)
+	for i = 1, #data do
+		out[i] = string.format("%02x", string.byte(data, i))
 	end
 	return table.concat(out)
 end
 
-local function hmacSha256Hex(msg: string, key: string): string
-	local k = if #key > 64 then hexToBytes(sha256Hex(key)) else key
-	if #k < 64 then
-		k = k .. string.rep("\0", 64 - #k)
-	end
-	local oPad = table.create(64)
-	local iPad = table.create(64)
-	for i = 1, 64 do
-		local kb = string.byte(k, i)
-		oPad[i] = string.char(bit32.bxor(kb, 0x5c))
-		iPad[i] = string.char(bit32.bxor(kb, 0x36))
-	end
-	local innerRaw = hexToBytes(sha256Hex(table.concat(iPad) .. msg))
-	return sha256Hex(table.concat(oPad) .. innerRaw)
-end
-
--- ============================================================================
--- Pure-Luau LZ4 Block Codec
--- ============================================================================
-local function lz4Compress(raw: string): string
-	local len = #raw
-	if len == 0 then
-		return ""
-	end
-	local litToken = if len >= 15 then 0xF0 else bit32.lshift(len, 4)
-	local parts: { string } = { string.char(litToken) }
-	if len >= 15 then
-		local rem = len - 15
-		while rem >= 255 do
-			table.insert(parts, "\255")
-			rem -= 255
-		end
-		table.insert(parts, string.char(rem))
-	end
-	table.insert(parts, raw)
-	return table.concat(parts)
-end
-
-local function lz4Decompress(compressed: string, _origSize: number?): string
-	local len = #compressed
-	if len == 0 then
-		return ""
-	end
-	local out: { string } = {}
-	local outBytes = 0
-	local pos = 1
-	while pos <= len do
-		local token = string.byte(compressed, pos)
-		pos += 1
-		local litLen = bit32.rshift(token, 4)
-		if litLen == 15 then
-			while pos <= len do
-				local b = string.byte(compressed, pos)
-				pos += 1
-				litLen += b
-				if b ~= 255 then
-					break
-				end
-			end
-		end
-		if litLen > 0 then
-			local slice = string.sub(compressed, pos, pos + litLen - 1)
-			table.insert(out, slice)
-			outBytes += #slice
-			pos += litLen
-		end
-		if pos > len then
-			break
-		end
-		local lo = string.byte(compressed, pos) or 0
-		local hi = string.byte(compressed, pos + 1) or 0
-		pos += 2
-		local offset = lo + hi * 256
-		if offset == 0 or offset > outBytes then
-			error("invalid LZ4 offset", 0)
-		end
-		local matchLen = bit32.band(token, 15) + 4
-		if bit32.band(token, 15) == 15 then
-			while pos <= len do
-				local b = string.byte(compressed, pos)
-				pos += 1
-				matchLen += b
-				if b ~= 255 then
-					break
-				end
-			end
-		end
-		local fullSoFar = table.concat(out)
-		local startIdx = #fullSoFar - offset + 1
-		local copied = table.create(matchLen)
-		for k = 1, matchLen do
-			local srcIdx = startIdx + ((k - 1) % offset)
-			copied[k] = string.sub(fullSoFar, srcIdx, srcIdx)
-		end
-		local seg = table.concat(copied)
-		table.insert(out, seg)
-		outBytes += #seg
+local function hexDecodeStr(hex: string): string
+	local clean = (string.gsub(hex, "%s+", ""))
+	local out = table.create(#clean // 2)
+	local idx = 1
+	for i = 1, #clean, 2 do
+		out[idx] = string.char(tonumber(string.sub(clean, i, i + 1), 16) or 0)
+		idx += 1
 	end
 	return table.concat(out)
 end
@@ -368,7 +141,7 @@ function executor.install(ctx: ExecutorContext)
 		local norm = normPath(p)
 		local content = vFiles[norm]
 		if content == nil then
-			error(`file '{p}' does not exist`, 0)
+			error("file not found", 0)
 		end
 		return content
 	end
@@ -505,6 +278,9 @@ function executor.install(ctx: ExecutorContext)
 		env.charge(15)
 		local p = assertString(path, "getcustomasset", 1)
 		local norm = normPath(p)
+		if vFiles[norm] == nil then
+			error(`file not found: '{p}'`, 0)
+		end
 		env.ev("call", `getcustomasset({escapeStr(norm)})`)
 		return "rbxasset://" .. norm
 	end
@@ -516,7 +292,7 @@ function executor.install(ctx: ExecutorContext)
 		if not huiObj then
 			local coreGui = env.getServiceInternal("CoreGui")
 			local folder = env.newInstanceInternal("Folder", "gethui()")
-			folder.Name = "HiddenUI"
+			folder.Name = "Main"
 			folder.Parent = coreGui
 			huiObj = folder
 		end
@@ -673,6 +449,8 @@ function executor.install(ctx: ExecutorContext)
 			StatusCode = 200,
 			StatusMessage = "OK",
 			Headers = {},
+			RawHeaders = "",
+			Cookies = {},
 			Body = "",
 		}
 	end
@@ -680,10 +458,9 @@ function executor.install(ctx: ExecutorContext)
 	-- Clipboard, FPS cap, thread identity, namecall, metatable tracking & protected GUI state
 	local clipboardData = ""
 	local fpsCap = 60
-	local namecallMethod = ""
-	local threadIdentity = 7
+	local threadIdentity = 8
 	local protectedGuis: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
-	local trackedMetatables: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
+	local readonlyOrigMt: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
 	local lockedProxyMeta = table.freeze({
 		__metatable = "The metatable is locked",
 	})
@@ -746,29 +523,78 @@ function executor.install(ctx: ExecutorContext)
 	cryptLib = {
 		base64encode = base64Encode,
 		base64decode = base64Decode,
+		base64_encode = base64Encode,
+		base64_decode = base64Decode,
 		base64 = {
 			encode = base64Encode,
 			decode = base64Decode,
 		},
-		generatebytes = function(size: number): string
+		hex = {
+			encode = hexEncodeStr,
+			decode = hexDecodeStr,
+		},
+		random = function(size: number): string
 			env.charge(15)
 			local n = math.max(0, math.min(math.floor(tonumber(size) or 0), 4096))
 			local bytes = table.create(n)
 			for i = 1, n do
 				bytes[i] = string.char(math.random(0, 255))
 			end
-			return base64Encode(table.concat(bytes))
+			return table.concat(bytes)
+		end,
+		generatebytes = function(size: number): string
+			env.charge(15)
+			return base64Encode(cryptLib.random(size))
 		end,
 		generatekey = function(): string
 			return cryptLib.generatebytes(32)
 		end,
-		hash = function(data: string, _algo: string?): string
+		hash = function(data: string, algo: string?): string
 			env.charge(40)
-			return sha256Hex(assertString(data, "crypt.hash", 1))
+			local d = assertString(data, "crypt.hash", 1)
+			local a = string.lower(tostring(algo or "sha256"))
+			if a == "md5" then
+				return crypto.md5Hex(d)
+			elseif a == "sha1" or a == "sha-1" then
+				return crypto.sha1Hex(d)
+			elseif a == "sha384" or a == "sha-384" then
+				return crypto.sha384Hex(d)
+			elseif a == "sha512" or a == "sha-512" then
+				return crypto.sha512Hex(d)
+			elseif a == "blake2b" or a == "blake2" then
+				return crypto.blake2bHex(d, 32)
+			elseif a == "blake3" then
+				return crypto.blake3Hex(d)
+			end
+			return crypto.sha256Hex(d)
 		end,
-		hmac = function(data: string, key: string, _algo: string?): string
+		hmac = function(data: string, key: string, algo: string?): string
 			env.charge(50)
-			return hmacSha256Hex(assertString(data, "crypt.hmac", 1), assertString(key, "crypt.hmac", 2))
+			local d = assertString(data, "crypt.hmac", 1)
+			local k = assertString(key, "crypt.hmac", 2)
+			local a = if algo ~= nil then string.lower(tostring(algo)) else "sha256"
+			local hashFn = crypto.sha256
+			local blk = 64
+			if a == "md5" then
+				hashFn = crypto.md5
+			elseif a == "sha1" or a == "sha-1" then
+				hashFn = crypto.sha1
+			elseif a == "sha384" or a == "sha-384" then
+				hashFn = crypto.sha384
+				blk = 128
+			elseif a == "sha512" or a == "sha-512" then
+				hashFn = crypto.sha512
+				blk = 128
+			end
+			return hexEncodeStr(crypto.hmac(d, k, hashFn, blk))
+		end,
+		lz4compress = function(s: string): string
+			env.charge(25)
+			return crypto.lz4Compress(assertString(s, "crypt.lz4compress", 1))
+		end,
+		lz4decompress = function(s: string, origSize: number?): string
+			env.charge(25)
+			return crypto.lz4Decompress(assertString(s, "crypt.lz4decompress", 1), origSize)
 		end,
 		encrypt = function(data: string, key: string, iv: string?, _mode: string?): (string, string)
 			env.charge(30)
@@ -801,34 +627,42 @@ function executor.install(ctx: ExecutorContext)
 	}
 
 	-- Drawing API
+	local VALID_DRAWING_TYPES: { [string]: boolean } = {
+		Line = true,
+		Text = true,
+		Image = true,
+		Circle = true,
+		Square = true,
+		Quad = true,
+		Triangle = true,
+	}
 	local drawings: { [any]: { [string]: any } } = setmetatable({}, { __mode = "k" }) :: any
 	local drawingList: { any } = {}
 	local drawingMt: { [string]: any } = {
 		__index = function(self: any, k: string): any
 			local d = drawings[self]
-			if not d then
-				error("Drawing object destroyed", 0)
+			if not d or d._destroyed then
+				return nil
 			end
 			if k == "Remove" or k == "Destroy" then
 				return function()
 					env.charge(10)
 					d._destroyed = true
 					d.Visible = false
-					drawings[self] = nil
 				end
 			end
 			return d[k]
 		end,
 		__newindex = function(self: any, k: string, v: any)
 			local d = drawings[self]
-			if not d then
-				error("Drawing object destroyed", 0)
+			if not d or d._destroyed then
+				return
 			end
 			d[k] = v
 		end,
 		__tostring = function(self: any): string
 			local d = drawings[self]
-			return if d then `Drawing.{d._type}` else "Drawing"
+			return if d and not d._destroyed then `Drawing.{d._type}` else "Drawing"
 		end,
 		__metatable = "The metatable is locked",
 	}
@@ -843,6 +677,9 @@ function executor.install(ctx: ExecutorContext)
 		new = function(kind: string): any
 			env.charge(25)
 			local kStr = assertString(kind, "Drawing.new", 1)
+			if not VALID_DRAWING_TYPES[kStr] then
+				error(`invalid Drawing type '{kStr}'`, 0)
+			end
 			local u = newproxy(true)
 			local mt = getmetatable(u) :: { [string]: any }
 			for mk, mv in drawingMt do
@@ -854,13 +691,12 @@ function executor.install(ctx: ExecutorContext)
 				Visible = false,
 				ZIndex = 0,
 				Transparency = 1,
-				Color = env.Color3.new(0, 0, 0),
+				Color = env.Color3.new(1, 1, 1),
 				Position = env.Vector2.zero,
-				Size = env.Vector2.zero,
+				Size = if kStr == "Text" then 13 else env.Vector2.zero,
 				Text = "",
 				TextBounds = env.Vector2.zero,
 				Font = 0,
-				SizePx = 13,
 				Center = false,
 				Outline = false,
 				OutlineColor = env.Color3.new(0, 0, 0),
@@ -962,7 +798,21 @@ function executor.install(ctx: ExecutorContext)
 		unprotectgui = unprotectguiFn,
 		getcallingscript = function(): any
 			env.charge(5)
-			return env.script
+			local lvl = 2
+			while true do
+				local f, s = ctx.rawDebugInfo(lvl, "fs")
+				if not f then
+					break
+				end
+				if not ctx.isHostFunc(f, s) then
+					local fnEnv = ctx.rawGetfenv(f)
+					if type(fnEnv) == "table" and fnEnv ~= base and fnEnv ~= renv and fnEnv.script ~= nil then
+						return fnEnv.script
+					end
+				end
+				lvl += 1
+			end
+			return nil
 		end,
 
 		-- Virtual Filesystem
@@ -1052,29 +902,76 @@ function executor.install(ctx: ExecutorContext)
 		iscclosure = iscclosureFn,
 		islclosure = islclosureFn,
 		newcclosure = newcclosureFn,
+		newlclosure = function(fn: any): (...any) -> ...any
+			env.charge(15)
+			if type(fn) ~= "function" then
+				error(`invalid argument #1 to 'newlclosure' (function expected, got {env.typeof_fn(fn)})`, 0)
+			end
+			local factory = getCloneFactory()
+			if factory then
+				local wrapped = factory(fn)
+				ctx.rawSetfenv(wrapped, base)
+				return wrapped
+			end
+			local w: any = function(...: any): ...any
+				return (fn :: (...any) -> ...any)(...)
+			end
+			ctx.rawSetfenv(w, base)
+			return w
+		end,
 		clonefunction = clonefunctionFn,
 		hookfunction = hookfunctionFn,
+		hookfunc = hookfunctionFn,
 		replaceclosure = hookfunctionFn,
 		restorefunction = restorefunctionFn,
 		isexecutorclosure = isexecutorclosureFn,
 		checkclosure = isexecutorclosureFn,
 		isourclosure = isexecutorclosureFn,
+		getfunctionhash = function(fn: any): string
+			env.charge(15)
+			if type(fn) ~= "function" then
+				error(`invalid argument #1 to 'getfunctionhash' (function expected, got {env.typeof_fn(fn)})`, 0)
+			end
+			return sha256Hex(tostring(fn))
+		end,
+		decompile = function(scr: any): string
+			env.charge(30)
+			if env.isInstance(scr) then
+				return tostring(env.getInstanceProp(scr, "Source") or "-- decompiled")
+			end
+			return "-- decompiled"
+		end,
 		hookmetamethod = function(obj: any, mm: string, fn: any): any
 			env.charge(20)
 			if type(fn) ~= "function" then
 				error(`invalid argument #3 to 'hookmetamethod' (function expected, got {env.typeof_fn(fn)})`, 0)
 			end
 			local mmStr = assertString(mm, "hookmetamethod", 2)
-			if type(obj) == "table" then
-				local mt = getmetatable(obj)
-				if type(mt) == "table" and not table.isfrozen(mt) then
-					local prev = mt[mmStr]
-					mt[mmStr] = fn
-					env.ev("call", `hookmetamethod({env.fmtval(obj)}, {escapeStr(mmStr)}, function() end)`)
-					return if type(prev) == "function" then prev else function() return nil end
+			env.ev("call", `hookmetamethod({env.fmtval(obj)}, {escapeStr(mmStr)}, function() end)`)
+			if env.isInstance(obj) then
+				return env.hookInstMetamethod(mmStr, fn)
+			end
+			if type(obj) == "table" or type(obj) == "userdata" then
+				local mt = ctx.rawMeta[obj] or (if type(obj) == "table" then ctx.rawGetmetatable(obj) else nil)
+				if type(mt) == "table" then
+					local sh = ctx.readonlyShadow[mt]
+					if sh ~= nil then
+						local prev = sh[mmStr]
+						sh[mmStr] = fn
+						return if type(prev) == "function" then prev else function() return nil end
+					elseif not table.isfrozen(mt) then
+						local prev = mt[mmStr]
+						mt[mmStr] = fn
+						if type(obj) == "table" then
+							local nativeMt = ctx.rawGetmetatable(obj)
+							if type(nativeMt) == "table" and nativeMt ~= mt and not table.isfrozen(nativeMt) then
+								nativeMt[mmStr] = fn
+							end
+						end
+						return if type(prev) == "function" then prev else function() return nil end
+					end
 				end
 			end
-			env.ev("call", `hookmetamethod({env.fmtval(obj)}, {escapeStr(mmStr)}, function() end)`)
 			return function()
 				return nil
 			end
@@ -1131,15 +1028,37 @@ function executor.install(ctx: ExecutorContext)
 			local src = if env.isInstance(scr) then (env.getInstanceProp(scr, "Source") or "") else ""
 			return sha256Hex(tostring(src))
 		end,
-		getgc = function(_includeTables: boolean?): { any }
+		getgc = function(includeTables: boolean?): { any }
 			env.charge(20)
+			local seen: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 			local out: { any } = {}
-			for _, v in base do
-				if type(v) == "function" then
+			local function addItem(v: any)
+				if (type(v) == "function" or (includeTables == true and type(v) == "table")) and not seen[v] then
+					seen[v] = true
 					table.insert(out, v)
 				end
 			end
+			for _, v in base do
+				addItem(v)
+				if type(v) == "table" and v ~= base and v ~= renv then
+					for _, sub in v do
+						addItem(sub)
+					end
+				end
+			end
+			if includeTables == true then
+				for _, inst in env.getAllInstances() do
+					if not seen[inst] then
+						seen[inst] = true
+						table.insert(out, inst)
+					end
+				end
+			end
 			return out
+		end,
+		filtergc = function(_filterType: string, _filterOpts: { [string]: any }?, _returnOne: boolean?): any
+			env.charge(15)
+			return nil
 		end,
 		getloadedmodules = function(): { any }
 			env.charge(15)
@@ -1179,13 +1098,13 @@ function executor.install(ctx: ExecutorContext)
 		end,
 		sethiddenproperty = function(inst: any, prop: string, val: any): boolean
 			env.charge(10)
-			if env.isInstance(inst) then
-				local ok = pcall(function()
-					(inst :: any)[prop] = val
-				end)
-				return ok
+			if not env.isInstance(inst) then
+				error(`invalid argument #1 to 'sethiddenproperty' (Instance expected, got {env.typeof_fn(inst)})`, 0)
 			end
-			return false
+			local ok = pcall(function()
+				(inst :: any)[prop] = val
+			end)
+			return ok
 		end,
 		getcallbackvalue = function(inst: any, prop: string): any
 			env.charge(10)
@@ -1202,70 +1121,190 @@ function executor.install(ctx: ExecutorContext)
 				end)
 			end
 		end,
-		getnamecallmethod = function(): string
+		getcallbackmember = nil :: any,
+		setscriptable = function(inst: any, prop: string, _val: boolean): boolean
+			env.charge(10)
+			return env.isInstance(inst) and (env.getInstanceProp(inst, prop) ~= nil or prop == "Parent")
+		end,
+		isscriptable = function(inst: any, prop: string): boolean
 			env.charge(5)
-			return namecallMethod
+			return env.isInstance(inst) and (env.getInstanceProp(inst, prop) ~= nil or prop == "Parent")
+		end,
+		isnetworkowner = function(part: any): boolean
+			env.charge(5)
+			return env.isInstance(part)
+		end,
+		replicatesignal = function(sig: any, ...: any)
+			env.charge(15)
+			env.ev("call", `replicatesignal({env.fmtval(sig)})`)
+		end,
+		saveinstance = function(_opts: any?)
+			env.charge(50)
+			env.ev("call", "saveinstance()")
+		end,
+		setsimulationradius = function(r: number, _maxR: number?)
+			env.charge(10)
+			env.ev("call", `setsimulationradius({tonumber(r) or 0})`)
+		end,
+		getactors = function(): { any }
+			env.charge(10)
+			local out: { any } = {}
+			for _, inst in env.getAllInstances() do
+				if env.getInstanceClass(inst) == "Actor" then
+					table.insert(out, inst)
+				end
+			end
+			return out
+		end,
+		run_on_actor = function(_actor: any, code: string, ...: any)
+			env.charge(30)
+			local fn, err = ctx.safeLoadstring(assertString(code, "run_on_actor", 2), "=Actor")
+			if not fn then
+				error(tostring(err), 0)
+			end
+			(fn :: (...any) -> ...any)(...)
+		end,
+		create_comm_channel = function(): (number, any)
+			env.charge(15)
+			local id = math.random(1, 1000000)
+			local ev = env.newInstanceInternal("BindableEvent")
+			return id, ev
+		end,
+		printidentity = function(prefix: string?)
+			env.charge(5)
+			local p = if prefix ~= nil then tostring(prefix) else "Current identity is"
+			(base.print :: (...any) -> ())(`{p} {threadIdentity}`)
+		end,
+		getnamecallmethod = function(): string?
+			env.charge(5)
+			return env.getNamecallMethod()
 		end,
 		setnamecallmethod = function(m: string)
 			env.charge(5)
-			namecallMethod = assertString(m, "setnamecallmethod", 1)
+			env.setNamecallMethod(assertString(m, "setnamecallmethod", 1))
 		end,
 
-		-- Metatable / Readonly (strictly sandboxed)
+		-- Metatable / Readonly (strictly sandboxed & reversible)
 		isreadonly = function(t: any): boolean
 			env.charge(5)
 			if type(t) ~= "table" then
 				return true
 			end
-			return table.isfrozen(t)
+			return table.isfrozen(t) or ctx.readonlyShadow[t] ~= nil
 		end,
 		setreadonly = function(t: any, ro: boolean)
 			env.charge(10)
-			if type(t) == "table" and ro == true and not table.isfrozen(t) then
-				table.freeze(t)
+			if type(t) ~= "table" or table.isfrozen(t) then
+				return
+			end
+			if ro == true then
+				if ctx.readonlyShadow[t] ~= nil then
+					return
+				end
+				local orig = ctx.rawMeta[t] or ctx.rawGetmetatable(t)
+				readonlyOrigMt[t] = orig
+				local shadow: { [any]: any } = {}
+				for k, v in next, t do
+					shadow[k] = v
+				end
+				for k in shadow do
+					rawset(t, k, nil)
+				end
+				ctx.readonlyShadow[t] = shadow
+				ctx.rawSetmetatable(t, {
+					__index = function(self: any, k: any): any
+						if k == nil then
+							return nil
+						end
+						local v = shadow[k]
+						if v ~= nil then
+							return v
+						end
+						if type(orig) == "table" then
+							local origIdx = orig.__index
+							if type(origIdx) == "function" then
+								return (origIdx :: (...any) -> any)(self, k)
+							elseif type(origIdx) == "table" then
+								return origIdx[k]
+							end
+						end
+						return nil
+					end,
+					__newindex = function()
+						error("attempt to modify a readonly table", 2)
+					end,
+					__len = function(): number
+						return #shadow
+					end,
+					__iter = function(): (any, any)
+						return next, shadow
+					end,
+				})
+			elseif ro == false then
+				local shadow = ctx.readonlyShadow[t]
+				if shadow ~= nil then
+					local orig = readonlyOrigMt[t]
+					ctx.readonlyShadow[t] = nil
+					readonlyOrigMt[t] = nil
+					ctx.rawSetmetatable(t, nil)
+					for k, v in shadow do
+						rawset(t, k, v)
+					end
+					if orig ~= nil then
+						if type(orig) == "table" and orig.__metatable ~= nil then
+							ctx.rawMeta[t] = nil
+							ctx.safeSetmetatable(t, orig)
+						else
+							ctx.rawMeta[t] = orig
+							ctx.rawSetmetatable(t, orig)
+						end
+					end
+				end
 			end
 		end,
-		make_readonly = function(t: any)
-			env.charge(10)
-			if type(t) == "table" and not table.isfrozen(t) then
-				table.freeze(t)
-			end
-		end,
-		setmetatable = function(tbl: any, mt: any): any
-			local res = setmetatable(tbl, mt)
-			trackedMetatables[tbl] = mt
-			return res
-		end,
-		newproxy = function(withMeta: any): any
-			local u = newproxy(withMeta)
-			if withMeta == true then
-				trackedMetatables[u] = getmetatable(u)
-			end
-			return u
-		end,
+		make_readonly = nil :: any,
 		getrawmetatable = function(obj: any): any
 			env.charge(10)
+			if type(obj) == "string" then
+				return base.string
+			end
+			if env.isInstance(obj) then
+				return env.virtualInstMt
+			end
 			if env.isSandboxProxy(obj) then
 				return lockedProxyMeta
 			end
-			local tracked = trackedMetatables[obj]
+			local tracked = ctx.rawMeta[obj]
 			if type(tracked) == "table" then
 				return tracked
 			end
 			if type(obj) ~= "table" then
 				return nil
 			end
-			local mt = getmetatable(obj)
+			local mt = ctx.rawGetmetatable(obj)
 			return if type(mt) == "table" then mt else nil
 		end,
 		setrawmetatable = function(obj: any, mt: any): any
 			env.charge(10)
-			if type(obj) ~= "table" or table.isfrozen(obj) then
+			if type(obj) ~= "table" or table.isfrozen(obj) or ctx.readonlyShadow[obj] ~= nil then
 				error("cannot modify metatable of protected or frozen object", 0)
 			end
-			local res = setmetatable(obj, mt)
-			trackedMetatables[obj] = mt
-			return res
+			if mt ~= nil and type(mt) ~= "table" then
+				error(`invalid argument #2 to 'setrawmetatable' (nil or table expected, got {env.typeof_fn(mt)})`, 0)
+			end
+			ctx.rawMeta[obj] = mt
+			if type(mt) == "table" and mt.__metatable ~= nil then
+				local proxyMt: { [any]: any } = {}
+				for mk, mv in mt do
+					if mk ~= "__metatable" then
+						proxyMt[mk] = mv
+					end
+				end
+				ctx.rawSetmetatable(obj, proxyMt)
+			else
+				ctx.rawSetmetatable(obj, mt)
+			end
+			return obj
 		end,
 
 		-- Network / Clipboard / Queue / FPS / Crypto / Compression / Drawing / Cache
@@ -1309,33 +1348,38 @@ function executor.install(ctx: ExecutorContext)
 		base64decode = base64Decode,
 		lz4compress = function(s: string): string
 			env.charge(25)
-			return lz4Compress(assertString(s, "lz4compress", 1))
+			return crypto.lz4Compress(assertString(s, "lz4compress", 1))
 		end,
 		lz4decompress = function(s: string, origSize: number?): string
 			env.charge(25)
-			return lz4Decompress(assertString(s, "lz4decompress", 1), origSize)
+			return crypto.lz4Decompress(assertString(s, "lz4decompress", 1), origSize)
 		end,
 		Drawing = DrawingLib,
 		cleardrawcache = function()
 			env.charge(10)
 			for _, u in drawingList do
-				drawings[u] = nil
+				local d = drawings[u]
+				if d then
+					d._destroyed = true
+					d.Visible = false
+				end
 			end
 			table.clear(drawingList)
 		end,
 		isrenderobj = function(obj: any): boolean
 			env.charge(5)
-			return drawings[obj] ~= nil
+			local d = drawings[obj]
+			return d ~= nil and not d._destroyed
 		end,
 		getrenderproperty = function(obj: any, prop: string): any
 			env.charge(5)
 			local d = drawings[obj]
-			return if d then d[prop] else nil
+			return if d and not d._destroyed then d[prop] else nil
 		end,
 		setrenderproperty = function(obj: any, prop: string, val: any)
 			env.charge(5)
 			local d = drawings[obj]
-			if d then
+			if d and not d._destroyed then
 				d[prop] = val
 			end
 		end,
@@ -1360,6 +1404,12 @@ function executor.install(ctx: ExecutorContext)
 			env.charge(10)
 			env.ev("call", `rconsoleerror({escapeStr(tostring(msg))})`)
 		end,
+		rconsoleinput = function(): string
+			env.charge(10)
+			env.ev("call", "rconsoleinput()")
+			return ""
+		end,
+		rconsoleerr = nil :: any,
 		rconsolename = function(title: string)
 			env.charge(10)
 			env.ev("call", `rconsolename({escapeStr(tostring(title))})`)
@@ -1450,12 +1500,24 @@ function executor.install(ctx: ExecutorContext)
 		return execVersion
 	end
 	execGlobals.getscriptfunction = execGlobals.getscriptclosure
+	execGlobals.getmodules = execGlobals.getloadedmodules
 	execGlobals.queueonteleport = execGlobals.queue_on_teleport
 	execGlobals.consoleprint = execGlobals.rconsoleprint
 	execGlobals.rconsolesettitle = execGlobals.rconsolename
+	execGlobals.rconsoleerr = execGlobals.rconsoleerror
+	execGlobals.getcallbackmember = execGlobals.getcallbackvalue
+	execGlobals.make_readonly = function(t: any)
+		(execGlobals.setreadonly :: (any, boolean) -> ())(t, true)
+	end
 
 	local baseDebug = base.debug :: { [string]: any }
 	local safeInfoFn = baseDebug.info
+	local isvalidlevelFn = function(lvl: number): boolean
+		if type(lvl) ~= "number" or lvl < 0 then
+			return false
+		end
+		return safeInfoFn(lvl + 1, "f") ~= nil
+	end
 	local execDebug: { [string]: any } = {
 		traceback = baseDebug.traceback,
 		info = safeInfoFn,
@@ -1463,13 +1525,57 @@ function executor.install(ctx: ExecutorContext)
 		profileend = baseDebug.profileend,
 		setmemorycategory = baseDebug.setmemorycategory,
 		resetmemorycategory = baseDebug.resetmemorycategory,
-		getmetatable = execGlobals.getrawmetatable,
-		setmetatable = execGlobals.setrawmetatable,
-		isvalidlevel = function(lvl: number): boolean
-			if type(lvl) ~= "number" or lvl < 0 then
-				return false
+		getmemorycategory = function(): string
+			return "default"
+		end,
+		isvalidlevel = isvalidlevelFn,
+		validlevel = isvalidlevelFn,
+		getregistry = execGlobals.getreg,
+		getcallstack = function(): { any }
+			return {}
+		end,
+		getupvalues = function(_fn: any): { any }
+			return {}
+		end,
+		getupvalue = function(_fn: any, _idx: number): any
+			return nil
+		end,
+		setupvalue = function(_fn: any, _idx: number, _val: any) end,
+		getconstants = function(_fn: any): { any }
+			return {}
+		end,
+		getconstant = function(_fn: any, _idx: number): any
+			return nil
+		end,
+		setconstant = function(_fn: any, _idx: number, _val: any) end,
+		getprotos = function(_fn: any): { any }
+			return {}
+		end,
+		getproto = function(_fn: any, _idx: number): any
+			return nil
+		end,
+		getstack = function(_lvl: number, _idx: number?): any
+			return {}
+		end,
+		setstack = function(_lvl: number, _idx: number, _val: any) end,
+		setinfo = function(_target: any, _tbl: { [string]: any }) end,
+		dumpcodesize = function(): number
+			return 0
+		end,
+		dumpheap = function(): string
+			return ""
+		end,
+		dumprefs = function(): string
+			return ""
+		end,
+		tracerefs = function(): { any }
+			return {}
+		end,
+		loadmodule = function(scr: any): any
+			if env.isInstance(scr) then
+				return (base.require :: (any) -> any)(scr)
 			end
-			return safeInfoFn(lvl + 1, "f") ~= nil
+			return nil
 		end,
 		getinfo = function(target: any): { [string]: any }?
 			env.charge(10)
@@ -1516,6 +1622,16 @@ function executor.install(ctx: ExecutorContext)
 		base[k] = v
 	end
 
+	env.setGameMethod("HttpGet", function(_self: any, url: string): string
+		env.charge(50)
+		env.ev("httpget", `game:HttpGet({escapeStr(tostring(url))})`)
+		return ""
+	end)
+	env.setGameMethod("HttpPost", function(_self: any, url: string, data: any): string
+		env.charge(50)
+		env.ev("httppost", `game:HttpPost({escapeStr(tostring(url))}, {env.fmtval(data)})`)
+		return ""
+	end)
 	env.setGameMethod("HttpGetAsync", function(_self: any, url: string): string
 		env.charge(50)
 		env.ev("httpget", `game:HttpGetAsync({escapeStr(tostring(url))})`)

@@ -446,8 +446,8 @@ do
 	local r2 = runTarget({
 		source = [[
 			assert(io == nil and package == nil and os.execute == nil)
-			assert(getfenv(0) == _G and getfenv(1) == _G and getfenv(99) == _G)
-			assert(getfenv(pcall) == _G and getfenv(debug.info) == _G)
+			assert(getfenv(0) ~= _G and getfenv(1) == getfenv(0) and getfenv(99) == getfenv(0))
+			assert(getfenv(pcall) == getfenv(0) and getfenv(debug.info) == getfenv(0))
 			local ok1 = pcall(setfenv, 0, {})
 			local ok2 = pcall(setfenv, pcall, {})
 			local ok3 = pcall(setfenv, require, {})
@@ -565,7 +565,10 @@ do
 			assert(not okClassWrite, "ClassName must be read-only")
 			local okBadSvc = pcall(function() return game:GetService("NotAService_zzz") end)
 			assert(not okBadSvc, "invalid GetService must error")
-			assert(game:FindService("NotAService_zzz") == nil, "FindService invalid must stay nil")
+			local okBadFind = pcall(function() return game:FindService("NotAService_zzz") end)
+			assert(not okBadFind, "FindService invalid must error")
+			assert(game:FindService("Part") == nil, "FindService non-service class must stay nil")
+			assert(game:FindService("SoundService") ~= nil, "FindService valid service must resolve")
 
 			-- DataModel metadata & IsLoaded
 			assert(type(game.PlaceId) == "number" and game.PlaceId > 0)
@@ -578,7 +581,9 @@ do
 			assert(Enum.RaycastFilterType.Exclude == Enum.RaycastFilterType.Blacklist)
 			assert(Enum.RaycastFilterType.Include == Enum.RaycastFilterType.Whitelist)
 			assert(#Enum.RaycastFilterType:GetEnumItems() == 2)
-			assert(Enum.NonExistentEnum_zzz == nil and Enum.Font.NonExistentFont_zzz == nil)
+			assert(not pcall(function() return Enum.NonExistentEnum_zzz end))
+			assert(not pcall(function() return Enum.Font.NonExistentFont_zzz end))
+			assert(Enum.HashAlgorithm:FromName("Sha256") == Enum.HashAlgorithm.Sha256)
 			assert(#Enum:GetEnums() == 664)
 
 			-- RaycastParams default FilterType, TweenInfo defaults, new datatypes
@@ -595,10 +600,22 @@ do
 			assert(typeof(st) == "SharedTable" and st.a == 1 and SharedTable.size(st) == 1)
 			assert(typeof(CoordinateFrame.new(1, 2, 3)) == "CFrame")
 
-			-- Frozen stdlib identity & ypcall / collectgarbage
-			assert(getmetatable("").__index == string)
+			-- Locked string metatable, ypcall, collectgarbage, EncodingService, LogService, FloatCurve, Path2D
+			assert(getmetatable("") == "The metatable is locked")
 			assert(ypcall(function() return 9 end) == true)
 			assert(type(collectgarbage("count")) == "number")
+			assert(workspace.Gravity == 196.1999969482422)
+
+			local encSvc = game:GetService("EncodingService")
+			assert(#encSvc:ComputeStringHash("abc", Enum.HashAlgorithm.Blake2b) == 32)
+			local zcomp = encSvc:CompressBuffer(buffer.fromstring(string.rep("RobloxZstd-", 16)), Enum.CompressionAlgorithm.Zstd)
+			assert(buffer.tostring(encSvc:DecompressBuffer(zcomp, Enum.CompressionAlgorithm.Zstd)) == string.rep("RobloxZstd-", 16))
+			local fc = Instance.new("FloatCurve")
+			fc:SetKeys({ FloatCurveKey.new(0, 0), FloatCurveKey.new(1, 10) })
+			assert(fc:GetValueAtTime(0.5) == 5)
+			local p2d = Instance.new("Path2D")
+			p2d:SetControlPoints({ Path2DControlPoint.new(UDim2.fromOffset(0, 0)), Path2DControlPoint.new(UDim2.fromOffset(100, 0)) })
+			assert(p2d:GetLength() > 99)
 		]],
 	})
 	check(r7.ok and r7.runtimeError == nil, `runTarget Roblox fidelity failed: {tostring(r7.runtimeError)}`)
@@ -640,10 +657,11 @@ do
 			assert(not isfile("workspace_dir/a.txt"))
 			delfolder("workspace_dir")
 			assert(not isfolder("workspace_dir") and not isfile("workspace_dir/mod.luau"))
+			writefile("img.png", "pngbytes")
 			assert(string.sub(getcustomasset("img.png"), 1, 11) == "rbxasset://")
 
 			-- Env, gethui, cloneref, connections, closures
-			assert(getgenv() == _G)
+			assert(getgenv() ~= _G)
 			assert(getrenv() ~= getgenv() and getrenv().game == game and getrenv().writefile == nil)
 			local gui = Instance.new("ScreenGui")
 			gui.Parent = gethui()
@@ -729,10 +747,10 @@ do
 			assert(type(getreg()) == "table")
 			protectgui(gui)
 			unprotectgui(gui)
-			assert(getthreadidentity() == 7 and getidentity() == 7)
+			assert(getthreadidentity() == 8 and getidentity() == 8)
+			setthreadidentity(3)
+			assert(getthreadidentity() == 3)
 			setthreadidentity(8)
-			assert(getthreadidentity() == 8)
-			setthreadidentity(7)
 			assert(type(getscripts()) == "table")
 			assert(#getconnections(game:GetService("RunService").Heartbeat) >= 1)
 			assert(getrawmetatable({}) == nil and type(getrawmetatable(game)) == "table")
@@ -742,6 +760,28 @@ do
 			setreadonly(rmt2, false)
 			rmt2.__probe = true
 			assert(rmt2.__probe == true)
+			local roTbl = { 10 }
+			setreadonly(roTbl, true)
+			assert(isreadonly(roTbl) == true and not pcall(function() roTbl[1] = 20 end))
+			setreadonly(roTbl, false)
+			roTbl[1] = 20
+			assert(isreadonly(roTbl) == false and roTbl[1] == 20)
+			local txtDraw = Drawing.new("Text")
+			assert(txtDraw.Size == 13 and tostring(txtDraw.Color) == "1, 1, 1")
+			txtDraw:Remove()
+			assert(txtDraw.Visible == nil and not isrenderobj(txtDraw))
+			local oldNc
+			oldNc = hookmetamethod(game, "__namecall", function(self, ...)
+				if getnamecallmethod() == "GetService" then
+					local arg = ...
+					if arg == "HookProbeSvc" then
+						return "hooked"
+					end
+				end
+				return oldNc(self, ...)
+			end)
+			assert(game:GetService("HookProbeSvc") == "hooked")
+			hookmetamethod(game, "__namecall", oldNc)
 			assert(isexecutorclosure(writefile) == true and isexecutorclosure(math.sin) == false)
 			local hookRepl = function() return { Success = true, StatusCode = 499, Body = "" } end
 			hookfunction(request, hookRepl)

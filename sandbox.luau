@@ -5,6 +5,7 @@ local mockMod = require("./mock")
 local DEFAULTS = require("./defaults")
 local enumsMod = require("./enums")
 local json = require("./json")
+local crypto = require("./crypto")
 
 local sandbox = {}
 
@@ -13,6 +14,8 @@ export type SandboxOptions = {
 	maxInstances: number?,
 	logReads: boolean?,
 	trackUnknown: boolean?,
+	strictMembers: boolean?,
+	hasPendingTasks: (() -> boolean)?,
 	onEvent: ((event: LogEvent) -> ())?,
 }
 
@@ -25,73 +28,363 @@ local ENUM_VALUES: { [string]: { [string]: number } } = enumsMod.VALUES
 local ENUM_ALIASES: { [string]: { [string]: string } } = enumsMod.ALIASES
 
 local KNOWN_SERVICES: { [string]: boolean } = {
+	AccountService = true,
+	AchievementService = true,
+	ActivityHistoryEventService = true,
+	AdService = true,
 	AnalyticsService = true,
+	AnimatedImageService = true,
+	AnimationClipProvider = true,
+	AnimationFromVideoCreatorService = true,
+	AnimationFromVideoCreatorStudioService = true,
+	AnnotationsService = true,
+	AppAgeSignalsService = true,
+	AppLifecycleObserverService = true,
+	AppRatingPromptService = true,
+	AppStorageService = true,
+	AppUpdateService = true,
+	AssetCounterService = true,
+	AssetDeliveryProxy = true,
+	AssetImportService = true,
+	AssetManagerService = true,
+	AssetQualityService = true,
 	AssetService = true,
+	AudioFocusService = true,
+	AuroraScriptService = true,
+	AuroraService = true,
+	AvatarChatService = true,
+	AvatarCreationService = true,
+	AvatarEditorService = true,
+	AvatarImportService = true,
+	AvatarSettings = true,
+	BackendReplicatedStorage = true,
+	BackendServerScriptService = true,
+	BackendServerStorage = true,
 	BadgeService = true,
+	BranchService = true,
+	BrowserService = true,
+	BugReporterService = true,
+	CSGDictionaryService = true,
+	CacheableContentProvider = true,
+	CallingService = true,
+	CalloutService = true,
 	CaptureService = true,
 	CatalogService = true,
+	ChangeHistoryService = true,
+	ChangeHistoryStreamingService = true,
 	Chat = true,
+	ClientStorageService = true,
+	CloudCRUDService = true,
+	CloudClientService = true,
+	CloudExecutionService = true,
+	ClusterPacketCache = true,
+	CollaboratorsService = true,
 	CollectionService = true,
+	CommerceService = true,
+	ConfigService = true,
+	ConfigureServerService = true,
+	ConnectivityService = true,
 	ContentProvider = true,
 	ContextActionService = true,
+	ControllerService = true,
+	CookiesService = true,
 	CoreGui = true,
+	CoreGuiConfiguration = true,
 	CorePackages = true,
+	CoreScriptDebuggingManagerHelper = true,
+	CoreScriptSyncService = true,
+	CreationDBService = true,
+	CreatorStoreService = true,
+	CrossDMScriptChangeListener = true,
 	CrossExperienceService = true,
 	DataStoreService = true,
 	Debris = true,
+	DebugSettings = true,
+	DebuggablePluginWatcher = true,
+	DebuggerConnectionManager = true,
+	DebuggerManager = true,
+	DebuggerUIService = true,
+	DeferredAssetManagerService = true,
+	DesignFoundationsService = true,
+	DeviceDisplayService = true,
+	DeviceIdService = true,
+	DraftsService = true,
+	DraggerService = true,
+	EditableService = true,
+	EditorSourceService = true,
+	EncodingService = true,
+	EventIngestService = true,
+	ExampleV2Service = true,
+	ExperienceAuthService = true,
+	ExperienceNotificationService = true,
+	ExperienceService = true,
+	ExperienceStateCaptureService = true,
+	ExperienceStateRecordingService = true,
+	ExplorerServiceVisibilityService = true,
+	ExternalIdentityService = true,
+	FaceAnimatorService = true,
+	FacialAgeEstimationService = true,
+	FacialAnimationRecordingService = true,
+	FacialAnimationStreamingServiceV2 = true,
+	FeatureMatchingService = true,
+	FeatureRestrictionManager = true,
+	FileManagerService = true,
+	FileSyncReplicationService = true,
+	FlagStandService = true,
+	FlyweightService = true,
 	FriendService = true,
+	FriendsCallingService = true,
+	GameDownloaderService = true,
+	GamePassService = true,
+	GameSettings = true,
+	GamepadService = true,
 	GamepassService = true,
+	GenerationService = true,
+	GenericChallengeService = true,
+	Geometry = true,
+	GeometryService = true,
+	GongService = true,
 	GroupService = true,
 	GuiService = true,
+	GuidRegistryService = true,
+	HSRDataContentProvider = true,
+	HapticService = true,
 	HapticsService = true,
+	HarmonyService = true,
+	HeapProfilerService = true,
+	HeatmapQueryService = true,
+	HeatmapService = true,
+	HeightmapImporterService = true,
+	HiddenPlayerService = true,
+	Hopper = true,
+	HttpRbxApiService = true,
 	HttpService = true,
+	ILegacyStudioBridge = true,
+	IXPService = true,
+	ImageScreenCaptureService = true,
+	IncrementalPatchBuilder = true,
+	InputReplayService = true,
 	InsertService = true,
+	InstanceExtensionsService = true,
+	InstanceFileSyncService = true,
+	InstanceRegistryService = true,
+	IntegrityService = true,
+	IntentService = true,
+	InternalMessagingService = true,
+	InternalMessagingServiceVerifier = true,
+	InternalSyncService = true,
 	JointsService = true,
+	KeyboardService = true,
+	KeyframeSequenceProvider = true,
+	LanguageService = true,
+	LegacyStudioBridge = true,
 	Lighting = true,
+	LinkingService = true,
+	LiveScriptingService = true,
+	LiveSyncService = true,
+	LocalStorageService = true,
 	LocalizationService = true,
+	LodDataService = true,
+	LogReporterService = true,
 	LogService = true,
+	LoginService = true,
+	LuaSettings = true,
+	LuaWebService = true,
+	LuauExpressionService = true,
+	LuauScriptAnalyzerService = true,
+	MLModelDeliveryService = true,
+	MLService = true,
 	MarketplaceService = true,
+	MatchmakingService = true,
+	MaterialGenerationService = true,
+	MaterialService = true,
 	MemStorageService = true,
+	MemoryStoreService = true,
+	MeshContentProvider = true,
+	MessageBusService = true,
 	MessagingService = true,
+	MetaBreakpointManager = true,
+	MicroProfilerService = true,
+	ModelInfoService = true,
+	ModerationService = true,
+	MomentsService = true,
+	MouseService = true,
+	NetworkClient = true,
+	NetworkServer = true,
+	NetworkSettings = true,
+	NonReplicatedCSGDictionaryService = true,
+	NotificationService = true,
+	OmniRecommendationsService = true,
+	OpenCloudService = true,
+	PackageService = true,
+	PackageUIService = true,
+	Packages = true,
+	PartyEmulatorService = true,
+	PatchBundlerFileWatch = true,
 	PathfindingService = true,
+	PerformanceControlService = true,
+	PermissionsService = true,
 	PhysicsService = true,
+	PhysicsSettings = true,
+	PinShortcutService = true,
+	PlaceAssetIdsService = true,
+	PlaceSettings = true,
+	PlaceStatsService = true,
+	PlacesService = true,
+	PlatformCloudStorageService = true,
+	PlatformFriendsService = true,
+	PlatformLibraries = true,
+	PlayerDataService = true,
+	PlayerEmulatorService = true,
+	PlayerHydrationService = true,
+	PlayerViewService = true,
 	Players = true,
+	PluginConnectionService = true,
+	PluginDebugService = true,
+	PluginGuiService = true,
+	PluginManagementService = true,
+	PluginPolicyService = true,
 	PointsService = true,
 	PolicyService = true,
+	PopLatencyService = true,
+	Preloaded = true,
 	PremiumFeaturesService = true,
 	PrivacyPolicyService = true,
+	ProceduralBehaviorSchedulerService = true,
+	ProcessInstancePhysicsService = true,
+	ProjectService = true,
 	ProximityPromptService = true,
+	PublishService = true,
 	PurchaseService = true,
+	QueueService = true,
+	RbxAnalyticsService = true,
+	RecommendationService = true,
 	ReflectionService = true,
+	RemoteCommandService = true,
+	RemoteCursorService = true,
+	RemoteDebuggerServer = true,
+	RenderSettings = true,
 	ReplicatedFirst = true,
 	ReplicatedStorage = true,
+	RequestOrchestratorService = true,
+	RibbonNotificationService = true,
+	RobloxPluginGuiService = true,
+	RobloxReplicatedStorage = true,
+	RobloxServerStorage = true,
+	RolloutValidationService = true,
+	RomarkRbxAnalyticsService = true,
+	RomarkService = true,
+	RtMessagingService = true,
 	RunService = true,
+	RuntimeContentService = true,
+	RuntimeScriptService = true,
+	SafetyService = true,
+	SceneAnalysisService = true,
+	ScriptChangeService = true,
+	ScriptCloneWatcher = true,
+	ScriptCloneWatcherHelper = true,
+	ScriptCommitService = true,
 	ScriptContext = true,
+	ScriptDebuggerService = true,
+	ScriptEditorService = true,
+	ScriptProfilerService = true,
+	ScriptRegistrationService = true,
+	ScriptScannerService = true,
 	ScriptService = true,
 	Selection = true,
-	ServerScriptService = true,
-	ServerStorage = true,
+	SelectionHighlightManager = true,
+	SerializationService = true,
+	ServiceVisibilityService = true,
+	SessionCheckService = true,
 	SessionLockingService = true,
+	SessionService = true,
+	SharedTableRegistry = true,
+	SlimAnimationReplicationService = true,
+	SlimContentProvider = true,
+	SlimDebugSettings = true,
+	SlimReplicationService = true,
+	SlimService = true,
+	SmoothVoxelsUpgraderService = true,
+	SocialService = true,
+	SolidModelContentProvider = true,
 	SoundService = true,
+	SoundShimService = true,
+	SpawnerService = true,
+	StartPageService = true,
 	StarterCharacterScripts = true,
 	StarterGui = true,
 	StarterPack = true,
 	StarterPlayer = true,
 	StarterPlayerScripts = true,
+	StartupMessageService = true,
 	Stats = true,
+	StopWatchReporter = true,
+	Studio = true,
+	StudioAssetService = true,
+	StudioCameraService = true,
+	StudioCaptureService = true,
+	StudioData = true,
+	StudioDeviceEmulatorService = true,
+	StudioDeviceSimulatorService = true,
+	StudioPublishService = true,
+	StudioScriptDebugEventListener = true,
+	StudioSdkService = true,
 	StudioService = true,
+	StudioTestService = true,
+	StudioUserService = true,
+	StudioWidgetsService = true,
+	StylingService = true,
+	SystemThemeService = true,
+	TaskScheduler = true,
+	TeamCreateData = true,
+	TeamCreatePublishService = true,
+	TeamCreateService = true,
 	Teams = true,
+	TelemetryService = true,
 	TeleportService = true,
+	TemporaryCageMeshProvider = true,
+	TemporaryScriptService = true,
+	TestCoordinatorService = true,
 	TestService = true,
+	TextBoxService = true,
 	TextChatService = true,
 	TextService = true,
+	TextureGenerationService = true,
+	ThirdPartyUserService = true,
+	TimerService = true,
+	ToastNotificationService = true,
+	TouchInputService = true,
+	TraceRouteService = true,
+	TracerService = true,
+	TutorialService = true,
 	TweenService = true,
+	UGCAvatarService = true,
+	UGCValidationService = true,
+	UIDragDetectorService = true,
+	UniqueIdLookupService = true,
+	UnvalidatedAssetService = true,
+	UserGameSettings = true,
 	UserInputService = true,
+	UserService = true,
+	UserStorageService = true,
 	VRService = true,
+	VRStatusService = true,
+	VersionControlService = true,
+	VideoCaptureService = true,
+	VideoScreenCaptureService = true,
+	VideoService = true,
 	VirtualInputManager = true,
 	VirtualUser = true,
+	VisibilityCheckDispatcher = true,
+	Visit = true,
+	VisualizationModeService = true,
+	VoiceChatInternal = true,
 	VoiceChatService = true,
+	WebSocketService = true,
+	WebViewService = true,
+	WindowProtocolService = true,
 	Workspace = true,
+	WrapContentProvider = true,
 }
 
 local UNIVERSAL_SIGNALS: { [string]: boolean } = {
@@ -106,6 +399,8 @@ local UNIVERSAL_SIGNALS: { [string]: boolean } = {
 }
 
 local CLASS_SIGNALS: { [string]: { [string]: boolean } } = {
+	DataModel = { Loaded = true },
+	LogService = { MessageOut = true },
 	BasePart = { Touched = true, TouchEnded = true },
 	Players = { PlayerAdded = true, PlayerRemoving = true },
 	Player = { CharacterAdded = true, CharacterRemoving = true, Chatted = true },
@@ -154,6 +449,8 @@ function sandbox.create(opts: SandboxOptions?)
 	local maxInstances = cfg.maxInstances or 200_000
 	local logReads = cfg.logReads == true
 	local trackUnknown = if cfg.trackUnknown ~= nil then cfg.trackUnknown else true
+	local strictMembers = cfg.strictMembers == true
+	local hasPendingTasks = cfg.hasPendingTasks
 
 	local ops = 0
 	local instancesCreated = 0
@@ -162,6 +459,18 @@ function sandbox.create(opts: SandboxOptions?)
 	local internalDepth = 0
 	local waitHandler: ((dt: number) -> (number, number))? = nil
 	local runServiceObj: any = nil
+	local logServiceObj: any = nil
+	local workspaceObj: any = nil
+	local serviceCache: { [string]: any } = {}
+	local logHistory: { { message: string, messageType: any, timestamp: number } } = {}
+	local currentNamecallMethod: string? = nil
+	local hookedIndex: any = nil
+	local hookedNewindex: any = nil
+	local hookedNamecall: any = nil
+	local inIndexHook = false
+	local inNewindexHook = false
+	local inNamecallHook = false
+	local cFuncNames: { [any]: string } = setmetatable({}, { __mode = "k" }) :: any
 
 	local log = {
 		events = {} :: { LogEvent },
@@ -382,10 +691,10 @@ function sandbox.create(opts: SandboxOptions?)
 			if k == "Name" then return d.Name end
 			if k == "Value" then return d.Value end
 			if k == "EnumType" then return d.EnumType end
-			return nil
+			error(`{tostring(k)} is not a valid member of EnumItem`, 0)
 		end,
 		__newindex = function(_self: any, k: any)
-			error(`{tostring(k)} cannot be assigned to`, 0)
+			error(`{tostring(k)} is not a valid member of EnumItem`, 0)
 		end,
 		__tostring = function(self: any): string
 			local d = enumItemData[self]
@@ -462,7 +771,7 @@ function sandbox.create(opts: SandboxOptions?)
 		__index = function(self: any, k: string): any
 			local etype = enumTypeData[self].Name
 			if k == "GetEnumItems" then
-				return function(): { any }
+				local fn = function(...: any): { any }
 					charge(15)
 					local bucket = enumCache[etype]
 					local res: { any } = {}
@@ -480,8 +789,51 @@ function sandbox.create(opts: SandboxOptions?)
 					end
 					return res
 				end
+				cFuncNames[fn] = "GetEnumItems"
+				return fn
+			elseif k == "FromName" then
+				local fn = function(...: any): any
+					charge(10)
+					local selfArg, nameArg = ...
+					if selfArg ~= self then
+						error("Expected ':' not '.' calling member function FromName", 0)
+					end
+					if type(nameArg) ~= "string" then
+						error(`invalid argument #1 to 'FromName' (string expected, got {proxyTypes[nameArg] or typeof(nameArg)})`, 0)
+					end
+					return getEnumItem(etype, nameArg)
+				end
+				cFuncNames[fn] = "FromName"
+				return fn
+			elseif k == "FromValue" then
+				local fn = function(...: any): any
+					charge(10)
+					local selfArg, valArg = ...
+					if selfArg ~= self then
+						error("Expected ':' not '.' calling member function FromValue", 0)
+					end
+					local num = tonumber(valArg)
+					if not num then
+						error(`invalid argument #1 to 'FromValue' (number expected, got {proxyTypes[valArg] or typeof(valArg)})`, 0)
+					end
+					local valMap = ENUM_VALUES[etype]
+					if valMap then
+						for itemName, itemVal in valMap do
+							if itemVal == num then
+								return getEnumItem(etype, itemName)
+							end
+						end
+					end
+					return nil
+				end
+				cFuncNames[fn] = "FromValue"
+				return fn
 			end
-			return getEnumItem(etype, tostring(k))
+			local item = getEnumItem(etype, tostring(k))
+			if item == nil then
+				error(`{tostring(k)} is not a valid member of "Enum.{etype}"`, 0)
+			end
+			return item
 		end,
 		__newindex = function(_self: any, k: any)
 			error(`{tostring(k)} cannot be assigned to`, 0)
@@ -512,7 +864,11 @@ function sandbox.create(opts: SandboxOptions?)
 					return res
 				end
 			end
-			return getEnumType(tostring(k))
+			local et = getEnumType(tostring(k))
+			if et == nil then
+				error(`{tostring(k)} is not a valid member of "Enums"`, 0)
+			end
+			return et
 		end
 		mt.__newindex = function(_self: any, k: any)
 			error(`{tostring(k)} cannot be assigned to`, 0)
@@ -564,10 +920,16 @@ function sandbox.create(opts: SandboxOptions?)
 			if k == "Connected" then
 				return cd.Connected
 			elseif k == "Disconnect" then
-				return function()
+				return function(selfArg: any)
 					charge(5)
+					if selfArg ~= u then
+						error("Expected ':' not '.' calling member function Disconnect", 0)
+					end
 					disconnect()
 				end
+			end
+			if strictMembers and not setupPhase then
+				error(`{tostring(k)} is not a valid member of RBXScriptConnection`, 0)
 			end
 			return nil
 		end
@@ -583,10 +945,14 @@ function sandbox.create(opts: SandboxOptions?)
 		return u
 	end
 
-	local function makeSignal(onWaitFn: (() -> ...any)?): any
+	local function signalEqFn(a: any, b: any): boolean
+		local sa = signalData[a]
+		return sa ~= nil and sa == signalData[b]
+	end
+
+	local function makeSignalProxy(sd: { listeners: { any }, onWaitFn: (() -> ...any)? }): any
 		local u = newproxy(true)
 		local mt = getmetatable(u) :: { [string]: any }
-		local sd = { listeners = {} :: { any } }
 		signalData[u] = sd
 		proxyTypes[u] = "RBXScriptSignal"
 
@@ -612,22 +978,48 @@ function sandbox.create(opts: SandboxOptions?)
 			elseif k == "Wait" then
 				return function(): ...any
 					charge(15)
-					if onWaitFn then
-						return onWaitFn()
+					if sd.onWaitFn then
+						return sd.onWaitFn()
 					end
-					return nil
+					local fired = false
+					local packed: { [number]: any, n: number } = { n = 0 }
+					local conn = connectImpl(function(...: any)
+						fired = true
+						packed = table.pack(...)
+					end, true)
+					local waited = 0
+					local wh = waitHandler
+					local hp = hasPendingTasks
+					while not fired and waited < 30 and wh and hp and hp() do
+						wh(0.03)
+						waited += 0.03
+					end
+					if not fired then
+						conn:Disconnect()
+						return nil
+					end
+					return table.unpack(packed, 1, packed.n)
 				end
+			end
+			if strictMembers and not setupPhase then
+				error(`{tostring(k)} is not a valid member of RBXScriptSignal`, 0)
 			end
 			return nil
 		end
 		mt.__newindex = function(_self: any, k: any)
 			error(`{tostring(k)} cannot be assigned to`, 0)
 		end
+		mt.__eq = signalEqFn
 		mt.__tostring = function(): string
 			return "Signal"
 		end
 		mt.__metatable = "The metatable is locked"
 		return u
+	end
+
+	local function makeSignal(onWaitFn: (() -> ...any)?): any
+		local sd = { listeners = {} :: { any }, onWaitFn = onWaitFn }
+		return makeSignalProxy(sd)
 	end
 
 	local function fireSignal(sig: any?, ...: any)
@@ -665,7 +1057,7 @@ function sandbox.create(opts: SandboxOptions?)
 			sig = makeSignal()
 			d.signals[name] = sig
 		end
-		return sig
+		return makeSignalProxy(signalData[sig])
 	end
 
 	local function getOrCreatePropSignal(d: any, propName: string): any
@@ -674,7 +1066,7 @@ function sandbox.create(opts: SandboxOptions?)
 			sig = makeSignal()
 			d.propSignals[propName] = sig
 		end
-		return sig
+		return makeSignalProxy(signalData[sig])
 	end
 
 	local function getOrCreateAttrSignal(d: any, attrName: string): any
@@ -683,7 +1075,7 @@ function sandbox.create(opts: SandboxOptions?)
 			sig = makeSignal()
 			d.attrSignals[attrName] = sig
 		end
-		return sig
+		return makeSignalProxy(signalData[sig])
 	end
 
 	-- ========================================================================
@@ -796,6 +1188,24 @@ function sandbox.create(opts: SandboxOptions?)
 		end
 	end
 
+	local function emitLogMessage(msg: string, msgTypeName: string)
+		local mtEnum = enumLookup("MessageType", msgTypeName)
+		local entry = {
+			message = msg,
+			messageType = mtEnum,
+			timestamp = os.time(),
+		}
+		table.insert(logHistory, entry)
+		if #logHistory > 500 then
+			table.remove(logHistory, 1)
+		end
+		if logServiceObj then
+			fireSignal(instData[logServiceObj].signals.MessageOut, msg, mtEnum)
+		end
+	end
+	emitLogMessage("Roblox client initialized", "MessageOutput")
+	emitLogMessage("DataModel loaded", "MessageInfo")
+
 	local function destroyTree(inst: any)
 		local d = instData[inst]
 		if not d or d.destroyed then
@@ -843,11 +1253,12 @@ function sandbox.create(opts: SandboxOptions?)
 			return
 		end
 		if d.destroyed then
-			error(`The Parent property of {tostring(d.props.Name)} is locked, current parent: NULL, new parent {tostring(newParent)}`, 0)
+			local npStr = if newParent == nil then "NULL" else tostring(newParent)
+			error(`The Parent property of {tostring(d.className)} is locked, current parent: NULL, new parent {npStr}`, 0)
 		end
 		if newParent ~= nil then
 			if proxyTypes[newParent] ~= "Instance" then
-				error("invalid argument #3 (Instance expected, got " .. (proxyTypes[newParent] or typeof(newParent)) .. ")", 0)
+				error("Unable to assign property Parent. Instance expected, got " .. (proxyTypes[newParent] or typeof(newParent)), 0)
 			end
 			if newParent == inst or isAncestorOf(inst, newParent) then
 				error(`Attempt to set parent of {tostring(d.props.Name)} to {tostring(newParent)} would result in circular reference`, 0)
@@ -977,9 +1388,17 @@ function sandbox.create(opts: SandboxOptions?)
 		return nil
 	end
 
-	local UNIVERSAL: { [string]: any } = {
+	local UNIVERSAL: { [string]: any }
+	UNIVERSAL = {
 		Destroy = function(self: any)
 			charge(30)
+			if self == game then
+				error("The Parent property of Workspace is locked", 0)
+			end
+			local d = instData[self]
+			if d and (self == workspaceObj or serviceCache[d.className] == self) then
+				error(`The Parent property of {tostring(d.props.Name)} is locked`, 0)
+			end
 			ev("call", `{label(self)}:Destroy()`)
 			destroyTree(self)
 		end,
@@ -991,6 +1410,13 @@ function sandbox.create(opts: SandboxOptions?)
 			charge(10)
 			local d = instData[self]
 			return DEFAULTS.isA(d.className, tostring(cls))
+		end,
+		IsPropertyModified = function(self: any, _prop: string): boolean
+			charge(5)
+			return false
+		end,
+		ResetPropertyToDefault = function(self: any, _prop: string)
+			charge(5)
 		end,
 		GetFullName = function(self: any): string
 			charge(15)
@@ -1007,7 +1433,7 @@ function sandbox.create(opts: SandboxOptions?)
 				guard += 1
 			end
 			if #parts == 0 and self == game then
-				return "Game"
+				return tostring(instData[game].props.Name)
 			end
 			return table.concat(parts, ".")
 		end,
@@ -1077,10 +1503,39 @@ function sandbox.create(opts: SandboxOptions?)
 		end,
 		WaitForChild = function(self: any, name: string, timeout: number?): any
 			charge(20)
+			if proxyTypes[self] ~= "Instance" then
+				error("Expected ':' not '.' calling member function WaitForChild", 0)
+			end
 			local childName = tostring(name)
 			local existing = findChild(self, childName, false)
 			if existing then
 				return existing
+			end
+			if waitHandler and hasPendingTasks and hasPendingTasks() then
+				local waited = 0
+				local warned = false
+				local stepDt = 0.25
+				local fullName = tostring(UNIVERSAL.GetFullName(self))
+				while waited < 30 do
+					local step = if timeout ~= nil then math.min(stepDt, math.max(timeout - waited, 0.01)) else stepDt
+					waitHandler(step)
+					waited += step
+					local found = findChild(self, childName, false)
+					if found then
+						return found
+					end
+					if timeout ~= nil and waited >= timeout then
+						ev("call", `{label(self)}:WaitForChild({escapeString(childName)}, {fmtNumber(timeout)})`)
+						return nil
+					end
+					if timeout == nil and not warned and waited >= 5.0 then
+						warned = true
+						emitLogMessage(`Infinite yield possible on '{fullName}:WaitForChild("{childName}")'`, "MessageWarning")
+					end
+					if not hasPendingTasks() then
+						break
+					end
+				end
 			end
 			if timeout ~= nil then
 				ev("call", `{label(self)}:WaitForChild({escapeString(childName)}, {fmtNumber(timeout)})`)
@@ -1182,6 +1637,125 @@ function sandbox.create(opts: SandboxOptions?)
 		end,
 	}
 
+	local function floatCurveSortDedupe(keys: { any }): { any }
+		local seenTime: { [number]: boolean } = {}
+		local out: { any } = {}
+		for _, k in keys do
+			if M.isType(k, "FloatCurveKey") and not seenTime[k.Time] then
+				seenTime[k.Time] = true
+				table.insert(out, k)
+			end
+		end
+		table.sort(out, function(a: any, b: any): boolean
+			return a.Time < b.Time
+		end)
+		return out
+	end
+
+	local function evalFloatCurve(keys: { any }, t: number): number?
+		local n = #keys
+		if n == 0 then
+			return nil
+		end
+		if n == 1 or t <= keys[1].Time then
+			return keys[1].Value
+		end
+		if t >= keys[n].Time then
+			return keys[n].Value
+		end
+		for i = 1, n - 1 do
+			local k0 = keys[i]
+			local k1 = keys[i + 1]
+			if t == k0.Time then
+				return k0.Value
+			end
+			if t > k0.Time and t <= k1.Time then
+				if t == k1.Time then
+					return k1.Value
+				end
+				local interp = k0.Interpolation
+				local interpName = if interp then interp.Name else "Cubic"
+				if interpName == "Constant" then
+					return k0.Value
+				end
+				local dt = k1.Time - k0.Time
+				if dt <= 0 then
+					return k0.Value
+				end
+				local u = (t - k0.Time) / dt
+				if interpName == "Linear" then
+					return k0.Value + (k1.Value - k0.Value) * u
+				end
+				-- Cubic Hermite
+				local m0 = (k0.RightTangent or 0) * dt
+				local m1 = (k1.LeftTangent or 0) * dt
+				local u2 = u * u
+				local u3 = u2 * u
+				local h00 = 2 * u3 - 3 * u2 + 1
+				local h10 = u3 - 2 * u2 + u
+				local h01 = -2 * u3 + 3 * u2
+				local h11 = u3 - u2
+				return h00 * k0.Value + h10 * m0 + h01 * k1.Value + h11 * m1
+			end
+		end
+		return keys[n].Value
+	end
+
+	local function evalPath2DSeg(cp0: any, cp1: any, u: number): (number, number, number, number, number, number, number, number)
+		local p0, p1 = cp0.Position, cp1.Position
+		local rt, lt = cp0.RightTangent, cp1.LeftTangent
+		local x0s, x0o = p0.X.Scale, p0.X.Offset
+		local y0s, y0o = p0.Y.Scale, p0.Y.Offset
+		local x1s, x1o = x0s + rt.X.Scale, x0o + rt.X.Offset
+		local y1s, y1o = y0s + rt.Y.Scale, y0o + rt.Y.Offset
+		local x3s, x3o = p1.X.Scale, p1.X.Offset
+		local y3s, y3o = p1.Y.Scale, p1.Y.Offset
+		local x2s, x2o = x3s + lt.X.Scale, x3o + lt.X.Offset
+		local y2s, y2o = y3s + lt.Y.Scale, y3o + lt.Y.Offset
+
+		local v = 1 - u
+		local v2 = v * v
+		local u2 = u * u
+		local b0, b1, b2, b3 = v2 * v, 3 * v2 * u, 3 * v * u2, u2 * u
+		local xs = b0 * x0s + b1 * x1s + b2 * x2s + b3 * x3s
+		local xo = b0 * x0o + b1 * x1o + b2 * x2o + b3 * x3o
+		local ys = b0 * y0s + b1 * y1s + b2 * y2s + b3 * y3s
+		local yo = b0 * y0o + b1 * y1o + b2 * y2o + b3 * y3o
+
+		local dxs = 3 * v2 * (x1s - x0s) + 6 * v * u * (x2s - x1s) + 3 * u2 * (x3s - x2s)
+		local dxo = 3 * v2 * (x1o - x0o) + 6 * v * u * (x2o - x1o) + 3 * u2 * (x3o - x2o)
+		local dys = 3 * v2 * (y1s - y0s) + 6 * v * u * (y2s - y1s) + 3 * u2 * (y3s - y2s)
+		local dyo = 3 * v2 * (y1o - y0o) + 6 * v * u * (y2o - y1o) + 3 * u2 * (y3o - y2o)
+		return xs, xo, ys, yo, dxs + dxo, dys + dyo, x0o + x0s, y0o + y0s
+	end
+
+	local function path2dSampleTable(cps: { any }, closed: boolean): ({ number }, number, number)
+		local n = #cps
+		local segCount = if n < 2 then 0 elseif closed then n else (n - 1)
+		if segCount == 0 then
+			return { 0 }, 0, 0
+		end
+		local stepsPerSeg = 16
+		local cumLen = { 0 }
+		local total = 0
+		for seg = 1, segCount do
+			local cp0 = cps[seg]
+			local cp1 = cps[if seg < n then seg + 1 else 1]
+			local pxs, pxo, pys, pyo = evalPath2DSeg(cp0, cp1, 0)
+			local px, py = pxs * 1 + pxo, pys * 1 + pyo
+			for st = 1, stepsPerSeg do
+				local u = st / stepsPerSeg
+				local cxs, cxo, cys, cyo = evalPath2DSeg(cp0, cp1, u)
+				local cx, cy = cxs * 1 + cxo, cys * 1 + cyo
+				local d = math.sqrt((cx - px) * (cx - px) + (cy - py) * (cy - py))
+				total += d
+				table.insert(cumLen, total)
+				px, py = cx, cy
+			end
+		end
+		return cumLen, total, segCount
+	end
+
 	-- ========================================================================
 	-- Class-specific methods
 	-- ========================================================================
@@ -1196,6 +1770,7 @@ function sandbox.create(opts: SandboxOptions?)
 				ev("call", `{label(self)}:PivotTo({fmtval(cf)})`)
 				local d = instData[self]
 				d.props.CFrame = cf
+				d.vy = 0
 				if M.isType(cf, "CFrame") then
 					d.props.Position = cf.Position
 				end
@@ -1223,6 +1798,7 @@ function sandbox.create(opts: SandboxOptions?)
 					local pd = instData[d.props.PrimaryPart]
 					pd.props.CFrame = cf
 					pd.props.Position = cf.Position
+					pd.vy = 0
 				end
 			end,
 			SetPrimaryPartCFrame = function(self: any, cf: any)
@@ -1233,6 +1809,7 @@ function sandbox.create(opts: SandboxOptions?)
 					local pd = instData[d.props.PrimaryPart]
 					pd.props.CFrame = cf
 					pd.props.Position = cf.Position
+					pd.vy = 0
 				end
 			end,
 			GetPrimaryPartCFrame = function(self: any): any
@@ -1246,6 +1823,279 @@ function sandbox.create(opts: SandboxOptions?)
 			MoveTo = function(self: any, pos: any)
 				charge(15)
 				ev("call", `{label(self)}:MoveTo({fmtval(pos)})`)
+			end,
+		},
+		FloatCurve = {
+			GetKeys = function(self: any): { any }
+				charge(10)
+				local d = instData[self]
+				return table.clone(d.curveKeys or {})
+			end,
+			SetKeys = function(self: any, keys: { any }): number
+				charge(15)
+				local d = instData[self]
+				local sorted = floatCurveSortDedupe(keys)
+				d.curveKeys = sorted
+				d.props.Length = #sorted
+				return #sorted
+			end,
+			GetKeyAtIndex = function(self: any, idx: number): any
+				charge(5)
+				local keys = instData[self].curveKeys or {}
+				if idx < 1 or idx > #keys then
+					error("Index out of bounds", 0)
+				end
+				return keys[idx]
+			end,
+			InsertKey = function(self: any, key: any): { any }
+				charge(10)
+				if not M.isType(key, "FloatCurveKey") then
+					error("Unable to cast value to FloatCurveKey", 0)
+				end
+				local d = instData[self]
+				local keys = d.curveKeys or {}
+				d.curveKeys = keys
+				for i, k in keys do
+					if k.Time == key.Time then
+						keys[i] = key
+						d.props.Length = #keys
+						return { false, i }
+					end
+				end
+				local insertAt = #keys + 1
+				for i, k in keys do
+					if key.Time < k.Time then
+						insertAt = i
+						break
+					end
+				end
+				table.insert(keys, insertAt, key)
+				d.props.Length = #keys
+				return { true, insertAt }
+			end,
+			RemoveKeyAtIndex = function(self: any, idx: number, count: number?): number
+				charge(10)
+				local d = instData[self]
+				local keys = d.curveKeys or {}
+				local rem = math.min(count or 1, math.max(0, #keys - idx + 1))
+				for _ = 1, rem do
+					table.remove(keys, idx)
+				end
+				d.props.Length = #keys
+				return rem
+			end,
+			GetKeyIndicesAtTime = function(self: any, t: number): { number }
+				charge(10)
+				local keys = instData[self].curveKeys or {}
+				local n = #keys
+				if n == 0 then
+					return {}
+				end
+				if t < keys[1].Time then
+					return { 1 }
+				end
+				if t > keys[n].Time then
+					return { n }
+				end
+				for i = 1, n do
+					if keys[i].Time == t then
+						return { i }
+					elseif i < n and t > keys[i].Time and t < keys[i + 1].Time then
+						return { i, i + 1 }
+					end
+				end
+				return {}
+			end,
+			GetValueAtTime = function(self: any, t: number): number?
+				charge(10)
+				local keys = instData[self].curveKeys or {}
+				return evalFloatCurve(keys, tonumber(t) or 0)
+			end,
+		},
+		Vector3Curve = {
+			X = function(self: any): any
+				charge(10)
+				local d = instData[self]
+				if not d.xCurve then
+					local fc = newInstance("FloatCurve", true)
+					instData[fc].props.Name = "X"
+					d.xCurve = fc
+				end
+				return d.xCurve
+			end,
+			Y = function(self: any): any
+				charge(10)
+				local d = instData[self]
+				if not d.yCurve then
+					local fc = newInstance("FloatCurve", true)
+					instData[fc].props.Name = "Y"
+					d.yCurve = fc
+				end
+				return d.yCurve
+			end,
+			Z = function(self: any): any
+				charge(10)
+				local d = instData[self]
+				if not d.zCurve then
+					local fc = newInstance("FloatCurve", true)
+					instData[fc].props.Name = "Z"
+					d.zCurve = fc
+				end
+				return d.zCurve
+			end,
+			GetValueAtTime = function(self: any, t: number): { any }
+				charge(15)
+				local d = instData[self]
+				local tv = tonumber(t) or 0
+				local vx = if d.xCurve then evalFloatCurve(instData[d.xCurve].curveKeys or {}, tv) else nil
+				local vy = if d.yCurve then evalFloatCurve(instData[d.yCurve].curveKeys or {}, tv) else nil
+				local vz = if d.zCurve then evalFloatCurve(instData[d.zCurve].curveKeys or {}, tv) else nil
+				return { vx, vy, vz }
+			end,
+		},
+		Path2D = {
+			GetMaxControlPoints = function(): number
+				return 50
+			end,
+			GetControlPoints = function(self: any): { any }
+				charge(10)
+				return table.clone(instData[self].controlPoints or {})
+			end,
+			SetControlPoints = function(self: any, cps: { any })
+				charge(15)
+				local d = instData[self]
+				d.controlPoints = table.clone(cps or {})
+			end,
+			InsertControlPoint = function(self: any, idx: number, cp: any)
+				charge(10)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				d.controlPoints = cps
+				table.insert(cps, idx, cp)
+			end,
+			UpdateControlPoint = function(self: any, idx: number, cp: any)
+				charge(10)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				d.controlPoints = cps
+				cps[idx] = cp
+			end,
+			RemoveControlPoint = function(self: any, idx: number)
+				charge(10)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				table.remove(cps, idx)
+			end,
+			GetLength = function(self: any): number
+				charge(15)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				local _, total = path2dSampleTable(cps, d.props.Closed == true)
+				return total
+			end,
+			GetPositionOnCurve = function(self: any, t: number): any
+				charge(15)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				local n = #cps
+				if n == 0 then return M.UDim2.new() end
+				if n == 1 then return cps[1].Position end
+				local closed = d.props.Closed == true
+				local segCount = if closed then n else (n - 1)
+				local clamped = math.clamp(tonumber(t) or 0, 0, 1)
+				local scaled = clamped * segCount
+				local seg = math.min(segCount, math.max(1, math.floor(scaled) + 1))
+				local u = scaled - (seg - 1)
+				if clamped >= 1 then seg = segCount; u = 1 end
+				local cp0 = cps[seg]
+				local cp1 = cps[if seg < n then seg + 1 else 1]
+				local xs, xo, ys, yo = evalPath2DSeg(cp0, cp1, u)
+				return M.UDim2.new(xs, xo, ys, yo)
+			end,
+			GetTangentOnCurve = function(self: any, t: number): any
+				charge(15)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				local n = #cps
+				if n < 2 then return M.Vector2.zero end
+				local closed = d.props.Closed == true
+				local segCount = if closed then n else (n - 1)
+				local clamped = math.clamp(tonumber(t) or 0, 0, 1)
+				local scaled = clamped * segCount
+				local seg = math.min(segCount, math.max(1, math.floor(scaled) + 1))
+				local u = scaled - (seg - 1)
+				if clamped >= 1 then seg = segCount; u = 1 end
+				local cp0 = cps[seg]
+				local cp1 = cps[if seg < n then seg + 1 else 1]
+				local _, _, _, _, dx, dy = evalPath2DSeg(cp0, cp1, u)
+				local mag = math.sqrt(dx * dx + dy * dy)
+				if mag <= 1e-9 then return M.Vector2.zero end
+				return M.Vector2.new(dx / mag, dy / mag)
+			end,
+			GetPositionOnCurveArcLength = function(self: any, t: number): any
+				charge(15)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				local n = #cps
+				if n == 0 then return M.UDim2.new() end
+				if n == 1 then return cps[1].Position end
+				local closed = d.props.Closed == true
+				local cumLen, total, segCount = path2dSampleTable(cps, closed)
+				local clamped = math.clamp(tonumber(t) or 0, 0, 1)
+				local target = clamped * total
+				local stepsPerSeg = 16
+				local paramT = clamped
+				if total > 0 then
+					for idx = 1, #cumLen - 1 do
+						if target <= cumLen[idx + 1] or idx == #cumLen - 1 then
+							local segLen = cumLen[idx + 1] - cumLen[idx]
+							local frac = if segLen > 0 then (target - cumLen[idx]) / segLen else 0
+							paramT = ((idx - 1) + frac) / (segCount * stepsPerSeg)
+							break
+						end
+					end
+				end
+				local scaled = paramT * segCount
+				local seg = math.min(segCount, math.max(1, math.floor(scaled) + 1))
+				local u = scaled - (seg - 1)
+				if paramT >= 1 then seg = segCount; u = 1 end
+				local cp0 = cps[seg]
+				local cp1 = cps[if seg < n then seg + 1 else 1]
+				local xs, xo, ys, yo = evalPath2DSeg(cp0, cp1, u)
+				return M.UDim2.new(xs, xo, ys, yo)
+			end,
+			GetTangentOnCurveArcLength = function(self: any, t: number): any
+				charge(15)
+				local d = instData[self]
+				local cps = d.controlPoints or {}
+				local n = #cps
+				if n < 2 then return M.Vector2.zero end
+				local closed = d.props.Closed == true
+				local cumLen, total, segCount = path2dSampleTable(cps, closed)
+				local clamped = math.clamp(tonumber(t) or 0, 0, 1)
+				local target = clamped * total
+				local stepsPerSeg = 16
+				local paramT = clamped
+				if total > 0 then
+					for idx = 1, #cumLen - 1 do
+						if target <= cumLen[idx + 1] or idx == #cumLen - 1 then
+							local segLen = cumLen[idx + 1] - cumLen[idx]
+							local frac = if segLen > 0 then (target - cumLen[idx]) / segLen else 0
+							paramT = ((idx - 1) + frac) / (segCount * stepsPerSeg)
+							break
+						end
+					end
+				end
+				local scaled = paramT * segCount
+				local seg = math.min(segCount, math.max(1, math.floor(scaled) + 1))
+				local u = scaled - (seg - 1)
+				if paramT >= 1 then seg = segCount; u = 1 end
+				local cp0 = cps[seg]
+				local cp1 = cps[if seg < n then seg + 1 else 1]
+				local _, _, _, _, dx, dy = evalPath2DSeg(cp0, cp1, u)
+				local mag = math.sqrt(dx * dx + dy * dy)
+				if mag <= 1e-9 then return M.Vector2.zero end
+				return M.Vector2.new(dx / mag, dy / mag)
 			end,
 		},
 		Sound = {
@@ -1484,100 +2334,223 @@ function sandbox.create(opts: SandboxOptions?)
 	-- ========================================================================
 	-- Instance metatable
 	-- ========================================================================
-	local instMt: { [string]: any } = {
-		__index = function(self: any, k: any): any
-			charge(20)
-			if type(k) ~= "string" then
+	-- ========================================================================
+	-- Instance metatable & virtual metatable
+	-- ========================================================================
+	local function rawIndexFn(self: any, k: any): any
+		charge(20)
+		if type(k) ~= "string" then
+			return nil
+		end
+		local d = instData[self]
+		local props = d.props
+		if k == "Parent" then
+			return props.Parent
+		end
+		if props[k] ~= nil then
+			if logReads and not setupPhase then
+				ev("get", `{label(self)}.{k}`)
+			end
+			return props[k]
+		end
+		if d.methods and d.methods[k] ~= nil then
+			return d.methods[k]
+		end
+		local cm = lookupClassMethod(d.className, k)
+		if cm ~= nil then
+			return cm
+		end
+		if UNIVERSAL[k] ~= nil then
+			return UNIVERSAL[k]
+		end
+		if hasClassSignal(d.className, k) then
+			return getOrCreateSignal(d, k)
+		end
+		-- Child by name lookup (e.g., workspace.Baseplate, lp.PlayerGui)
+		local child = findChild(self, k, false)
+		if child then
+			return child
+		end
+		-- On DataModel (`game`), auto-resolve known services if accessed as property (e.g. game.Players)
+		if d.className == "DataModel" and KNOWN_SERVICES[k] then
+			return getService(k)
+		end
+		if (strictMembers or d.className == "DebugSettings") and not setupPhase then
+			if DEFAULTS.hasNullableProp(d.className, k) then
 				return nil
 			end
-			local d = instData[self]
-			local props = d.props
-			if k == "Parent" then
-				return props.Parent
+			error(`{k} is not a valid member of {d.className} "{tostring(props.Name)}"`, 0)
+		end
+		recordUnknown(`{d.className}.{k}`)
+		return nil
+	end
+
+	local STRICT_PROP_TYPES: { [string]: boolean } = {
+		Vector3 = true,
+		Vector2 = true,
+		CFrame = true,
+		Color3 = true,
+		BrickColor = true,
+		UDim2 = true,
+		UDim = true,
+		Rect = true,
+		NumberRange = true,
+		NumberSequence = true,
+		ColorSequence = true,
+		Font = true,
+		boolean = true,
+		number = true,
+		string = true,
+	}
+
+	local function rawNewindexFn(self: any, k: any, v: any)
+		charge(20)
+		if k == "ClassName" then
+			error("Unable to assign property ClassName. Property is read only", 0)
+		end
+		local d = instData[self]
+		if k == "Parent" then
+			setParentInternal(self, v, false)
+			return
+		end
+		local props = d.props
+		local keyStr = tostring(k)
+		local existing = props[k]
+		if strictMembers and not setupPhase and existing == nil and not UNIVERSAL[keyStr] and not hasClassSignal(d.className, keyStr) and not lookupClassMethod(d.className, keyStr) and not (d.methods and d.methods[keyStr]) and not DEFAULTS.hasNullableProp(d.className, keyStr) then
+			error(`{keyStr} is not a valid member of {d.className} "{tostring(props.Name)}"`, 0)
+		end
+		if not setupPhase and existing ~= nil then
+			local expType = proxyTypes[existing] or typeof(existing)
+			local gotType = proxyTypes[v] or typeof(v)
+			if STRICT_PROP_TYPES[expType] and gotType ~= expType then
+				error(`Unable to assign property {keyStr}. {expType} expected, got {gotType}`, 0)
+			elseif expType == "Instance" and v ~= nil and gotType ~= "Instance" then
+				error(`Unable to assign property {keyStr}. Instance expected, got {gotType}`, 0)
 			end
-			if props[k] ~= nil then
-				if logReads and not setupPhase then
-					ev("get", `{label(self)}.{k}`)
+		end
+
+		-- Property syncing for Roblox fidelity
+		if DEFAULTS.isA(d.className, "BasePart") or d.className == "Attachment" then
+			if keyStr == "Position" and M.isType(v, "Vector3") then
+				d.vy = 0
+				local curCF = props.CFrame
+				if M.isType(curCF, "CFrame") then
+					local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = curCF:GetComponents()
+					props.CFrame = M.CFrame.new(v.X, v.Y, v.Z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
 				end
-				return props[k]
+			elseif keyStr == "CFrame" and M.isType(v, "CFrame") then
+				d.vy = 0
+				props.Position = v.Position
+				local rx, ry, rz = v:ToEulerAnglesYXZ()
+				props.Orientation = M.Vector3.new(math.deg(rx), math.deg(ry), math.deg(rz))
+				local ex, ey, ez = v:ToEulerAnglesXYZ()
+				props.Rotation = M.Vector3.new(math.deg(ex), math.deg(ey), math.deg(ez))
+			elseif keyStr == "Anchored" then
+				d.vy = 0
+			elseif keyStr == "Color" and M.isType(v, "Color3") then
+				props.BrickColor = M.BrickColor.new(v)
+			elseif keyStr == "BrickColor" and M.isType(v, "BrickColor") then
+				props.Color = v.Color
 			end
-			if d.methods and d.methods[k] ~= nil then
-				return d.methods[k]
+		elseif d.className == "Lighting" and keyStr == "ClockTime" and type(v) == "number" then
+			local hrs = math.floor(v) % 24
+			local mins = math.floor((v - math.floor(v)) * 60)
+			props.TimeOfDay = string.format("%02d:%02d:00", hrs, mins)
+		elseif d.className == "Sound" and keyStr == "Playing" and type(v) == "boolean" then
+			props.IsPlaying = v
+		end
+
+		if props[k] ~= v then
+			ev("set", `{label(self)}.{keyStr} = {fmtval(v)}`)
+		end
+		props[k] = v
+
+		if DEFAULTS.isA(d.className, "ValueBase") and keyStr == "Value" then
+			fireSignal(d.signals.Changed, v)
+		else
+			fireSignal(d.signals.Changed, keyStr)
+		end
+		fireSignal(d.propSignals[keyStr])
+	end
+
+	local virtualInstMt: { [string]: any } = table.freeze({
+		__index = function(self: any, k: any): any
+			if proxyTypes[self] ~= "Instance" then
+				error("invalid 'self' to __index (Instance expected)", 0)
 			end
-			local cm = lookupClassMethod(d.className, k)
-			if cm ~= nil then
-				return cm
+			return rawIndexFn(self, k)
+		end,
+		__newindex = function(self: any, k: any, v: any)
+			if proxyTypes[self] ~= "Instance" then
+				error("invalid 'self' to __newindex (Instance expected)", 0)
 			end
-			if UNIVERSAL[k] ~= nil then
-				return UNIVERSAL[k]
+			rawNewindexFn(self, k, v)
+		end,
+		__namecall = function(self: any, ...: any): ...any
+			if proxyTypes[self] ~= "Instance" then
+				error("invalid 'self' to __namecall (Instance expected)", 0)
 			end
-			if hasClassSignal(d.className, k) then
-				return getOrCreateSignal(d, k)
+			local m = currentNamecallMethod or ""
+			local fn = rawIndexFn(self, m)
+			if type(fn) ~= "function" then
+				local d = instData[self]
+				error(`{m} is not a valid member of {d.className} "{tostring(d.props.Name)}"`, 0)
 			end
-			-- Child by name lookup (e.g., workspace.Baseplate, lp.PlayerGui)
-			local child = findChild(self, k, false)
-			if child then
-				return child
+			return (fn :: (...any) -> ...any)(self, ...)
+		end,
+		__tostring = function(self: any): string
+			if proxyTypes[self] ~= "Instance" then
+				return tostring(self)
 			end
-			-- On DataModel (`game`), auto-resolve known services if accessed as property (e.g. game.Players)
-			if d.className == "DataModel" and KNOWN_SERVICES[k] then
-				return getService(k)
+			return tostring(instData[self].props.Name or "Instance")
+		end,
+		__metatable = "The metatable is locked",
+	} :: { [string]: any })
+
+	local instMt: { [string]: any } = {
+		__index = function(self: any, k: any): any
+			local res: any
+			if hookedIndex ~= nil and not inIndexHook then
+				inIndexHook = true
+				local ok, val = pcall(hookedIndex, self, k)
+				inIndexHook = false
+				if not ok then
+					error(val, 0)
+				end
+				res = val
+			else
+				res = rawIndexFn(self, k)
 			end
-			recordUnknown(`{d.className}.{k}`)
-			return nil
+			if type(res) == "function" then
+				local mStr = tostring(k)
+				currentNamecallMethod = mStr
+				if hookedNamecall ~= nil and not inNamecallHook then
+					return function(callSelf: any, ...: any): ...any
+						currentNamecallMethod = mStr
+						inNamecallHook = true
+						local packed = table.pack(pcall(hookedNamecall, callSelf, ...))
+						inNamecallHook = false
+						if not packed[1] then
+							error(packed[2], 0)
+						end
+						return table.unpack(packed, 2, packed.n)
+					end
+				end
+			end
+			return res
 		end,
 
 		__newindex = function(self: any, k: any, v: any)
-			charge(20)
-			if k == "ClassName" then
-				error("Unable to assign property ClassName. Property is read only", 0)
-			end
-			local d = instData[self]
-			if k == "Parent" then
-				setParentInternal(self, v, false)
+			if hookedNewindex ~= nil and not inNewindexHook then
+				inNewindexHook = true
+				local ok, err = pcall(hookedNewindex, self, k, v)
+				inNewindexHook = false
+				if not ok then
+					error(err, 0)
+				end
 				return
 			end
-			local props = d.props
-			local keyStr = tostring(k)
-
-			-- Property syncing for Roblox fidelity
-			if DEFAULTS.isA(d.className, "BasePart") or d.className == "Attachment" then
-				if keyStr == "Position" and M.isType(v, "Vector3") then
-					local curCF = props.CFrame
-					if M.isType(curCF, "CFrame") then
-						local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = curCF:GetComponents()
-						props.CFrame = M.CFrame.new(v.X, v.Y, v.Z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
-					end
-				elseif keyStr == "CFrame" and M.isType(v, "CFrame") then
-					props.Position = v.Position
-					local rx, ry, rz = v:ToEulerAnglesYXZ()
-					props.Orientation = M.Vector3.new(math.deg(rx), math.deg(ry), math.deg(rz))
-					local ex, ey, ez = v:ToEulerAnglesXYZ()
-					props.Rotation = M.Vector3.new(math.deg(ex), math.deg(ey), math.deg(ez))
-				elseif keyStr == "Color" and M.isType(v, "Color3") then
-					props.BrickColor = M.BrickColor.new(v)
-				elseif keyStr == "BrickColor" and M.isType(v, "BrickColor") then
-					props.Color = v.Color
-				end
-			elseif d.className == "Lighting" and keyStr == "ClockTime" and type(v) == "number" then
-				local hrs = math.floor(v) % 24
-				local mins = math.floor((v - math.floor(v)) * 60)
-				props.TimeOfDay = string.format("%02d:%02d:00", hrs, mins)
-			elseif d.className == "Sound" and keyStr == "Playing" and type(v) == "boolean" then
-				props.IsPlaying = v
-			end
-
-			if props[k] ~= v then
-				ev("set", `{label(self)}.{keyStr} = {fmtval(v)}`)
-			end
-			props[k] = v
-
-			if DEFAULTS.isA(d.className, "ValueBase") and keyStr == "Value" then
-				fireSignal(d.signals.Changed, v)
-			else
-				fireSignal(d.signals.Changed, keyStr)
-			end
-			fireSignal(d.propSignals[keyStr])
+			rawNewindexFn(self, k, v)
 		end,
 
 		__tostring = function(self: any): string
@@ -1646,8 +2619,6 @@ function sandbox.create(opts: SandboxOptions?)
 	-- ========================================================================
 	-- Services & Roots
 	-- ========================================================================
-	local serviceCache: { [string]: any } = {}
-
 	local gameObj = newInstance("DataModel", true)
 	game = gameObj
 	labels[game] = "game"
@@ -1672,7 +2643,10 @@ function sandbox.create(opts: SandboxOptions?)
 			if KNOWN_SERVICES[nm] then
 				return getService(nm)
 			end
-			return nil
+			if DEFAULTS.hasClass(nm) then
+				return nil
+			end
+			error(`'{nm}' is not a valid Service name`, 0)
 		end,
 		HttpGet = function(_self: any, url: string): string
 			charge(50)
@@ -1695,7 +2669,7 @@ function sandbox.create(opts: SandboxOptions?)
 		end,
 	}
 
-	local workspaceObj = newInstance("Workspace", true)
+	workspaceObj = newInstance("Workspace", true)
 	labels[workspaceObj] = "workspace"
 	instData[workspaceObj].props.Name = "Workspace"
 	setParentInternal(workspaceObj, game, true)
@@ -1703,7 +2677,15 @@ function sandbox.create(opts: SandboxOptions?)
 	instData[camObj].props.Name = "Camera"
 	setParentInternal(camObj, workspaceObj, true)
 	instData[workspaceObj].props.CurrentCamera = camObj
+	local terrainObj = newInstance("Terrain", true)
+	instData[terrainObj].props.Name = "Terrain"
+	setParentInternal(terrainObj, workspaceObj, true)
+	instData[workspaceObj].props.Terrain = terrainObj
 	instData[workspaceObj].methods = {
+		GetServerTimeNow = function(): number
+			charge(5)
+			return os.time() + (os.clock() % 1)
+		end,
 		Raycast = function(_self: any, origin: any, dir: any, params: any?): any
 			charge(25)
 			if params ~= nil then
@@ -1819,6 +2801,34 @@ function sandbox.create(opts: SandboxOptions?)
 					end
 					return nil
 				end,
+				CreateHumanoidModelFromUserIdAsync = function(_self: any, uid: any): any
+					charge(40)
+					local model = newInstance("Model", true)
+					local md = instData[model]
+					md.props.Name = "Player" .. tostring(uid or 1)
+					local hrp = newInstance("Part", true)
+					instData[hrp].props.Name = "HumanoidRootPart"
+					instData[hrp].props.Anchored = false
+					instData[hrp].props.Size = M.Vector3.new(2, 2, 1)
+					setParentInternal(hrp, model, true)
+					local torso = newInstance("Part", true)
+					instData[torso].props.Name = "Torso"
+					instData[torso].props.Anchored = false
+					instData[torso].props.Size = M.Vector3.new(2, 2, 1)
+					setParentInternal(torso, model, true)
+					local head = newInstance("Part", true)
+					instData[head].props.Name = "Head"
+					instData[head].props.Anchored = false
+					instData[head].props.Size = M.Vector3.new(2, 1, 1)
+					instData[head].props.Position = M.Vector3.new(0, 1.5, 0)
+					instData[head].props.CFrame = M.CFrame.new(0, 1.5, 0)
+					setParentInternal(head, model, true)
+					local hum = newInstance("Humanoid", true)
+					instData[hum].props.Name = "Humanoid"
+					setParentInternal(hum, model, true)
+					md.props.PrimaryPart = hrp
+					return model
+				end,
 			}
 		elseif name == "Lighting" then
 			sd.props.TimeOfDay = "14:00:00"
@@ -1829,6 +2839,7 @@ function sandbox.create(opts: SandboxOptions?)
 			sd.props.FogEnd = 100000
 			sd.props.FogStart = 0
 			sd.props.GlobalShadows = true
+			sd.props.Technology = enumLookup("Technology", "ShadowMap")
 			sd.methods = {
 				GetMinutesAfterMidnight = function(): number
 					charge(10)
@@ -1874,8 +2885,10 @@ function sandbox.create(opts: SandboxOptions?)
 				IsClient = function(): boolean return true end,
 				IsServer = function(): boolean return false end,
 				IsStudio = function(): boolean return false end,
-				IsRunMode = function(): boolean return true end,
+				IsRunMode = function(): boolean return false end,
+				IsEdit = function(): boolean return false end,
 				IsRunning = function(): boolean return true end,
+				GetRobloxVersion = function(): string return "0.703.0.7030000" end,
 				BindToRenderStep = function(_self: any, stepName: string, prio: number, _fn: any)
 					charge(15)
 					ev("call", `{labels[s]}:BindToRenderStep({escapeString(tostring(stepName))}, {fmtNumber(tonumber(prio) or 0)}, function() end)`)
@@ -1886,6 +2899,7 @@ function sandbox.create(opts: SandboxOptions?)
 				end,
 			}
 		elseif name == "HttpService" then
+			sd.props.HttpEnabled = false
 			sd.methods = {
 				GenerateGUID = function(_self: any, wrap: boolean?): string
 					charge(15)
@@ -1942,7 +2956,128 @@ function sandbox.create(opts: SandboxOptions?)
 					}
 				end,
 			}
+		elseif name == "EncodingService" then
+			local function hashWithAlg(rawStrInput: string, alg: any): string
+				if proxyTypes[alg] == "EnumItem" and enumItemData[alg].EnumTypeName ~= "HashAlgorithm" then
+					error(`Unable to cast {enumItemData[alg].EnumTypeName} to HashAlgorithm`, 0)
+				end
+				local algName = if proxyTypes[alg] == "EnumItem" then enumItemData[alg].Name else tostring(alg)
+				if algName == "Md5" then
+					return crypto.md5(rawStrInput)
+				elseif algName == "Sha1" then
+					return crypto.sha1(rawStrInput)
+				elseif algName == "Sha256" then
+					return crypto.sha256(rawStrInput)
+				elseif algName == "Sha384" then
+					return crypto.sha384(rawStrInput)
+				elseif algName == "Sha512" then
+					return crypto.sha512(rawStrInput)
+				elseif algName == "Blake2b" then
+					return crypto.blake2b(rawStrInput, 32)
+				elseif algName == "Blake3" then
+					return crypto.blake3(rawStrInput)
+				end
+				error(`Unable to cast {proxyTypes[alg] or typeof(alg)} to HashAlgorithm`, 0)
+			end
+			local function checkZstdAlg(alg: any)
+				if proxyTypes[alg] == "EnumItem" and enumItemData[alg].EnumTypeName ~= "CompressionAlgorithm" then
+					error(`Unable to cast {enumItemData[alg].EnumTypeName} to CompressionAlgorithm`, 0)
+				end
+				local algName = if proxyTypes[alg] == "EnumItem" then enumItemData[alg].Name else tostring(alg)
+				if algName ~= "Zstd" then
+					error(`Unable to cast {proxyTypes[alg] or typeof(alg)} to CompressionAlgorithm`, 0)
+				end
+			end
+			sd.methods = {
+				ComputeBufferHash = function(_self: any, buf: buffer, alg: any): buffer
+					charge(30)
+					if type(buf) ~= "buffer" then
+						error("buffer expected", 0)
+					end
+					return buffer.fromstring(hashWithAlg(buffer.tostring(buf), alg))
+				end,
+				ComputeStringHash = function(_self: any, str: string, alg: any): string
+					charge(30)
+					return hashWithAlg(tostring(str), alg)
+				end,
+				Base64Encode = function(_self: any, buf: buffer): buffer
+					charge(20)
+					if type(buf) ~= "buffer" then
+						error("buffer expected", 0)
+					end
+					return buffer.fromstring(crypto.base64Encode(buffer.tostring(buf)))
+				end,
+				Base64Decode = function(_self: any, buf: buffer): buffer
+					charge(20)
+					if type(buf) ~= "buffer" then
+						error("buffer expected", 0)
+					end
+					return buffer.fromstring(crypto.base64Decode(buffer.tostring(buf), true))
+				end,
+				CompressBuffer = function(_self: any, buf: buffer, alg: any, _level: number?): buffer
+					charge(40)
+					if type(buf) ~= "buffer" then
+						error("buffer expected", 0)
+					end
+					checkZstdAlg(alg)
+					return buffer.fromstring(crypto.zstdCompress(buffer.tostring(buf)))
+				end,
+				GetDecompressedBufferSize = function(_self: any, buf: buffer, alg: any): number
+					charge(15)
+					if type(buf) ~= "buffer" then
+						error("buffer expected", 0)
+					end
+					checkZstdAlg(alg)
+					return crypto.zstdDecompressedSize(buffer.tostring(buf))
+				end,
+				DecompressBuffer = function(_self: any, buf: buffer, alg: any): buffer
+					charge(40)
+					if type(buf) ~= "buffer" then
+						error("buffer expected", 0)
+					end
+					checkZstdAlg(alg)
+					return buffer.fromstring(crypto.zstdDecompress(buffer.tostring(buf)))
+				end,
+			}
+		elseif name == "LogService" then
+			logServiceObj = s
+			sd.methods = {
+				GetLogHistory = function(): { any }
+					charge(15)
+					return table.clone(logHistory)
+				end,
+				ClearOutput = function()
+					charge(10)
+					table.clear(logHistory)
+				end,
+			}
 		elseif name == "TweenService" then
+			local function easeIn(t: number, st: string): number
+				if st == "Linear" then return t
+				elseif st == "Sine" then return 1 - math.cos((t * math.pi) / 2)
+				elseif st == "Quad" then return t * t
+				elseif st == "Cubic" then return t * t * t
+				elseif st == "Quart" then return t * t * t * t
+				elseif st == "Quint" then return t * t * t * t * t
+				elseif st == "Exponential" then return if t == 0 then 0 else math.pow(2, 10 * t - 10)
+				elseif st == "Circular" then return 1 - math.sqrt(math.max(0, 1 - t * t))
+				elseif st == "Back" then local c1 = 1.70158; local c3 = c1 + 1; return c3 * t * t * t - c1 * t * t
+				elseif st == "Elastic" then
+					if t == 0 or t == 1 then return t end
+					local c4 = (2 * math.pi) / 3
+					return -math.pow(2, 10 * t - 10) * math.sin((t * 10 - 10.75) * c4)
+				elseif st == "Bounce" then
+					local function bounceOut(u: number): number
+						local n1, d1 = 7.5625, 2.75
+						if u < 1 / d1 then return n1 * u * u
+						elseif u < 2 / d1 then local v = u - 1.5 / d1; return n1 * v * v + 0.75
+						elseif u < 2.5 / d1 then local v = u - 2.25 / d1; return n1 * v * v + 0.9375
+						else local v = u - 2.625 / d1; return n1 * v * v + 0.984375 end
+					end
+					return 1 - bounceOut(1 - t)
+				end
+				return t
+			end
 			sd.methods = {
 				Create = function(_self: any, target: any, tweenInfo: any, goalTable: { [string]: any }): any
 					charge(30)
@@ -1956,9 +3091,25 @@ function sandbox.create(opts: SandboxOptions?)
 					ev("create", `local {labels[tw]} = {labels[s]}:Create({fmtval(target)}, {fmtval(tweenInfo)}, {fmtval(goalTable)})`)
 					return tw
 				end,
-				GetValue = function(_self: any, alpha: number, _style: any?, _dir: any?): number
+				GetValue = function(_self: any, alpha: number, style: any?, dir: any?): number
 					charge(10)
-					return alpha
+					local t = tonumber(alpha) or 0
+					local st = if proxyTypes[style] == "EnumItem" then enumItemData[style].Name elseif type(style) == "string" then style else "Linear"
+					local d = if proxyTypes[dir] == "EnumItem" then enumItemData[dir].Name elseif type(dir) == "string" then dir else "Out"
+					if st == "Linear" then
+						return t
+					end
+					if d == "In" then
+						return easeIn(t, st)
+					elseif d == "Out" then
+						return 1 - easeIn(1 - t, st)
+					else
+						if t < 0.5 then
+							return easeIn(t * 2, st) * 0.5
+						else
+							return 1 - easeIn((1 - t) * 2, st) * 0.5
+						end
+					end
 				end,
 			}
 		elseif name == "CollectionService" then
@@ -2037,6 +3188,7 @@ function sandbox.create(opts: SandboxOptions?)
 			sd.props.GamepadEnabled = false
 			sd.props.MouseBehavior = enumLookup("MouseBehavior", "Default")
 			sd.props.MouseIconEnabled = true
+			sd.props.MouseDeltaSensitivity = 1
 			sd.methods = {
 				IsKeyDown = function(): boolean
 					charge(10)
@@ -2057,6 +3209,14 @@ function sandbox.create(opts: SandboxOptions?)
 				GetFocusedTextBox = function(): any
 					charge(10)
 					return nil
+				end,
+				GetPlatform = function(): any
+					charge(10)
+					return enumLookup("Platform", "Windows")
+				end,
+				GetLastInputType = function(): any
+					charge(10)
+					return enumLookup("UserInputType", "None")
 				end,
 			}
 		elseif name == "ContextActionService" then
@@ -2083,23 +3243,149 @@ function sandbox.create(opts: SandboxOptions?)
 				GetClass = function(): any return nil end,
 			}
 		elseif name == "StarterGui" then
+			local coreGuiMembers = { "PlayerList", "Health", "Backpack", "Chat", "EmotesMenu", "SelfView", "Captures", "AvatarSwitcher", "ExperienceShop" }
 			local coreGuiState: { [string]: boolean } = {}
+			for _, mName in coreGuiMembers do
+				coreGuiState[mName] = true
+			end
+			local coreValues: { [string]: any } = {
+				DevConsoleVisible = false,
+				ChatActive = false,
+				TopbarEnabled = true,
+				PointsNotificationsActive = true,
+				BadgesNotificationsActive = true,
+				AvatarContextMenuEnabled = false,
+				ResetButtonCallback = true,
+				GetBlockedUserIds = {},
+			}
+			local function coreTypeName(ct: any): string
+				if proxyTypes[ct] == "EnumItem" then
+					return enumItemData[ct].Name
+				end
+				return (tostring(ct):gsub("^Enum%.CoreGuiType%.", ""))
+			end
 			sd.methods = {
+				GetCore = function(_self: any, coreName: string): any
+					charge(10)
+					local nm = tostring(coreName)
+					if coreValues[nm] == nil then
+						error(`GetCore: {nm} has not been registered by the CoreScripts`, 0)
+					end
+					if nm == "GetBlockedUserIds" then
+						return table.clone(coreValues[nm])
+					end
+					return coreValues[nm]
+				end,
 				SetCore = function(_self: any, coreName: string, val: any)
 					charge(15)
-					ev("call", `{labels[s]}:SetCore({escapeString(tostring(coreName))}, {fmtval(val)})`)
+					local nm = tostring(coreName)
+					if coreValues[nm] ~= nil then
+						coreValues[nm] = val
+					end
+					ev("call", `{labels[s]}:SetCore({escapeString(nm)}, {fmtval(val)})`)
 				end,
 				SetCoreGuiEnabled = function(_self: any, coreType: any, enabled: boolean)
 					charge(15)
-					coreGuiState[tostring(coreType)] = enabled == true
-					ev("call", `{labels[s]}:SetCoreGuiEnabled({fmtval(coreType)}, {tostring(enabled == true)})`)
+					local nm = coreTypeName(coreType)
+					local flag = enabled == true
+					if nm == "All" then
+						for _, mName in coreGuiMembers do
+							coreGuiState[mName] = flag
+						end
+					else
+						coreGuiState[nm] = flag
+					end
+					ev("call", `{labels[s]}:SetCoreGuiEnabled({fmtval(coreType)}, {tostring(flag)})`)
 				end,
 				GetCoreGuiEnabled = function(_self: any, coreType: any): boolean
 					charge(10)
-					local v = coreGuiState[tostring(coreType)]
+					local nm = coreTypeName(coreType)
+					if nm == "All" then
+						for _, mName in coreGuiMembers do
+							if coreGuiState[mName] == false then
+								return false
+							end
+						end
+						return true
+					end
+					local v = coreGuiState[nm]
 					return if v == nil then true else v
 				end,
 			}
+		elseif name == "CoreGui" then
+			local robloxGui = newInstance("ScreenGui", true)
+			instData[robloxGui].props.Name = "RobloxGui"
+			setParentInternal(robloxGui, s, true)
+			local modulesFolder = newInstance("Folder", true)
+			instData[modulesFolder].props.Name = "Modules"
+			setParentInternal(modulesFolder, robloxGui, true)
+		elseif name == "GuiService" then
+			sd.props.SelectedObject = nil
+			sd.props.GuiNavigationEnabled = true
+			sd.props.MenuIsOpen = false
+			sd.methods = {
+				GetGuiInset = function(): (any, any)
+					charge(10)
+					return M.Vector2.new(0, 58), M.Vector2.new(0, 0)
+				end,
+				IsTenFootInterface = function(): boolean
+					charge(5)
+					return false
+				end,
+				GetScreenResolution = function(): any
+					charge(5)
+					return M.Vector2.new(1920, 1080)
+				end,
+			}
+		elseif name == "LocalizationService" then
+			sd.props.RobloxLocaleId = "en-us"
+			sd.props.SystemLocaleId = "en-us"
+		elseif name == "Stats" then
+			sd.props.HeartbeatTimeMs = 16.6
+			sd.props.PhysicsStepTimeMs = 4.2
+			sd.props.InstanceCount = 128
+			sd.props.DataSendKbps = 1.5
+			sd.props.DataReceiveKbps = 4.5
+			local netFolder = newInstance("Folder", true)
+			instData[netFolder].props.Name = "Network"
+			setParentInternal(netFolder, s, true)
+			local ssiFolder = newInstance("Folder", true)
+			instData[ssiFolder].props.Name = "ServerStatsItem"
+			setParentInternal(ssiFolder, netFolder, true)
+			local dataPing = newInstance("StatsItem", true)
+			instData[dataPing].props.Name = "Data Ping"
+			instData[dataPing].methods = {
+				GetValue = function(): number return 45.0 end,
+				GetValueString = function(): string return "45 ms" end,
+			}
+			setParentInternal(dataPing, ssiFolder, true)
+			sd.methods = {
+				GetTotalMemoryUsageMb = function(): number
+					charge(10)
+					return 256.5
+				end,
+				GetMemoryUsageMbForTag = function(_self: any, _tag: any): number
+					charge(10)
+					return 32.5
+				end,
+			}
+		elseif name == "TextService" then
+			sd.methods = {
+				GetTextSize = function(_self: any, text: string, textSize: number, _font: any, frameSize: any): any
+					charge(10)
+					local ts = tonumber(textSize) or 14
+					local maxW = if M.isType(frameSize, "Vector2") then frameSize.X else 1000
+					return M.Vector2.new(math.min(maxW, #tostring(text) * ts * 0.55), ts)
+				end,
+			}
+		elseif name == "ContentProvider" then
+			sd.methods = {
+				PreloadAsync = function(_self: any, _list: any, _cb: any?)
+					charge(15)
+				end,
+			}
+		elseif name == "TextChatService" then
+			sd.props.ChatVersion = enumLookup("ChatVersion", "TextChatService")
 		elseif name == "SoundService" then
 			sd.methods = {
 				PlayLocalSound = function(_self: any, sound: any)
@@ -2109,6 +3395,10 @@ function sandbox.create(opts: SandboxOptions?)
 			}
 		elseif name == "TeleportService" then
 			sd.methods = {
+				GetLocalPlayerTeleportData = function(): any
+					charge(10)
+					return nil
+				end,
 				Teleport = function(_self: any, placeId: any, ...: any)
 					charge(20)
 					if select("#", ...) > 0 then
@@ -2164,6 +3454,59 @@ function sandbox.create(opts: SandboxOptions?)
 		serviceCache[name] = s
 		return s
 	end
+
+	-- GlobalSettings (`settings()`) & UserSettings (`UserSettings()`)
+	internalDepth += 1
+	local settingsRoot = newInstance("GlobalSettings", true, "settings()")
+	instData[settingsRoot].props.Name = "Global Settings"
+	local renderSettings = newInstance("RenderSettings", true, "settings().Rendering")
+	instData[renderSettings].props.Name = "Rendering"
+	instData[renderSettings].props.QualityLevel = enumLookup("QualityLevel", "Level01")
+	instData[renderSettings].props.GraphicsMode = enumLookup("GraphicsMode", "Automatic")
+	instData[renderSettings].props.EditQualityLevel = enumLookup("QualityLevel", "Automatic")
+	instData[renderSettings].props.MeshPartDetailLevel = enumLookup("MeshPartDetailLevel", "DistanceBased")
+	setParentInternal(renderSettings, settingsRoot, true)
+	local netSettings = newInstance("NetworkSettings", true, "settings().Network")
+	instData[netSettings].props.Name = "Network"
+	instData[netSettings].props.IncomingReplicationLag = 0
+	setParentInternal(netSettings, settingsRoot, true)
+	local physSettings = newInstance("PhysicsSettings", true, "settings().Physics")
+	instData[physSettings].props.Name = "Physics"
+	instData[physSettings].props.AllowSleep = true
+	setParentInternal(physSettings, settingsRoot, true)
+	local diagSettings = newInstance("DebugSettings", true, "settings().Diagnostics")
+	instData[diagSettings].props.Name = "Diagnostics"
+	setParentInternal(diagSettings, settingsRoot, true)
+	instData[settingsRoot].methods = {
+		GetService = function(_self: any, clsName: string): any
+			return findChildWhichIsA(settingsRoot, tostring(clsName), false) or findChild(settingsRoot, tostring(clsName), false)
+		end,
+	}
+
+	local userSettingsRoot = newInstance("UserSettings", true, "UserSettings()")
+	instData[userSettingsRoot].props.Name = "GlobalBasicSettings"
+	local userGameSettings = newInstance("UserGameSettings", true, "UserSettings():GetService('UserGameSettings')")
+	instData[userGameSettings].props.Name = "UserGameSettings"
+	instData[userGameSettings].props.GraphicsQualityLevel = 3
+	instData[userGameSettings].props.SavedQualityLevel = enumLookup("SavedQualitySetting", "QualityLevel1")
+	instData[userGameSettings].props.MouseSensitivity = 1
+	instData[userGameSettings].props.Fullscreen = false
+	instData[userGameSettings].props.CameraMode = enumLookup("CustomCameraMode", "Default")
+	instData[userGameSettings].props.RotationType = enumLookup("RotationType", "MovementRelative")
+	instData[userGameSettings].props.ControlMode = enumLookup("ControlMode", "Classic")
+	instData[userGameSettings].props.MouseSensitivityFirstPerson = M.Vector2.new(1, 1)
+	instData[userGameSettings].props.MasterVolume = 1
+	setParentInternal(userGameSettings, userSettingsRoot, true)
+	instData[userSettingsRoot].methods = {
+		GetService = function(_self: any, clsName: string): any
+			local nm = tostring(clsName)
+			if nm == "UserGameSettings" then
+				return userGameSettings
+			end
+			return findChildWhichIsA(userSettingsRoot, nm, false) or findChild(userSettingsRoot, nm, false)
+		end,
+	}
+	internalDepth -= 1
 
 	local scriptObj = newInstance("LocalScript", true)
 	labels[scriptObj] = "script"
@@ -2233,8 +3576,10 @@ function sandbox.create(opts: SandboxOptions?)
 			parts[i] = tostr(arg)
 			rawParts[i] = rawStr(arg)
 		end
-		table.insert(log.rawPrints, table.concat(rawParts, "\t"))
+		local joined = table.concat(rawParts, "\t")
+		table.insert(log.rawPrints, joined)
 		ev("print", `print({table.concat(parts, ", ")})`)
+		emitLogMessage(joined, "MessageOutput")
 	end
 
 	local function capturedWarn(...: any)
@@ -2247,8 +3592,10 @@ function sandbox.create(opts: SandboxOptions?)
 			parts[i] = tostr(arg)
 			rawParts[i] = rawStr(arg)
 		end
-		table.insert(log.rawPrints, table.concat(rawParts, "\t"))
+		local joined = table.concat(rawParts, "\t")
+		table.insert(log.rawPrints, joined)
 		ev("warn", `warn({table.concat(parts, ", ")})`)
+		emitLogMessage(joined, "MessageWarning")
 	end
 
 	local function customTypeof(v: any): string
@@ -2270,18 +3617,47 @@ function sandbox.create(opts: SandboxOptions?)
 		waitHandler = fn
 	end
 
+	local function stepPhysics(dt: number)
+		local wsProps = instData[workspaceObj].props
+		local gravity = tonumber(wsProps.Gravity) or 196.2
+		for i = 1, allInstanceCount do
+			local inst = allInstances[i]
+			if inst ~= nil then
+				local d = instData[inst]
+				if d and not d.destroyed and d.props.Anchored == false and DEFAULTS.isA(d.className, "BasePart") and isAncestorOf(workspaceObj, inst) then
+					local pos = d.props.Position
+					if M.isType(pos, "Vector3") and pos.Y > 3 then
+						d.vy = (d.vy or 0) - gravity * dt
+						local nextY = math.max(3, pos.Y + d.vy * dt)
+						if nextY ~= pos.Y then
+							d.props.Position = M.Vector3.new(pos.X, nextY, pos.Z)
+							local curCF = d.props.CFrame
+							if M.isType(curCF, "CFrame") then
+								local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = curCF:GetComponents()
+								d.props.CFrame = M.CFrame.new(pos.X, nextY, pos.Z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
 	local function stepFrame(dt: number, elapsed: number)
 		if not runServiceObj then
+			stepPhysics(dt)
 			return
 		end
 		local rsd = instData[runServiceObj]
 		if not rsd then
+			stepPhysics(dt)
 			return
 		end
 		local sigs = rsd.signals
 		fireSignal(sigs.PreRender, dt)
 		fireSignal(sigs.RenderStepped, dt)
 		fireSignal(sigs.Stepped, elapsed, dt)
+		stepPhysics(dt)
 		fireSignal(sigs.PreAnimation, dt)
 		fireSignal(sigs.PreSimulation, dt)
 		fireSignal(sigs.Heartbeat, dt)
@@ -2296,6 +3672,9 @@ function sandbox.create(opts: SandboxOptions?)
 		shared = {},
 		Instance = InstanceCtor,
 		Enum = enumRoot,
+		settings_fn = function(): any return settingsRoot end,
+		UserSettings_fn = function(): any return userSettingsRoot end,
+		version_fn = function(): string return "0.703.0.7030000" end,
 		Vector3 = M.Vector3,
 		Vector2 = M.Vector2,
 		Vector3int16 = M.Vector3int16,
@@ -2328,6 +3707,10 @@ function sandbox.create(opts: SandboxOptions?)
 		DockWidgetPluginGuiInfo = M.DockWidgetPluginGuiInfo,
 		SharedTable = M.SharedTable,
 		DateTime = M.DateTime,
+		Font = M.Font,
+		Content = M.Content,
+		Path2DControlPoint = M.Path2DControlPoint,
+		cFuncNames = cFuncNames,
 		print_fn = capturedPrint,
 		warn_fn = capturedWarn,
 		typeof_fn = customTypeof,
@@ -2349,6 +3732,26 @@ function sandbox.create(opts: SandboxOptions?)
 			local d = instData[v]
 			return if d then d.className else nil
 		end,
+		virtualInstMt = virtualInstMt,
+		hookInstMetamethod = function(methodName: string, fn: any): any
+			if methodName == "__index" then
+				local old = hookedIndex or virtualInstMt.__index
+				hookedIndex = if fn == virtualInstMt.__index then nil else fn
+				return old
+			elseif methodName == "__newindex" then
+				local old = hookedNewindex or virtualInstMt.__newindex
+				hookedNewindex = if fn == virtualInstMt.__newindex then nil else fn
+				return old
+			elseif methodName == "__namecall" then
+				local old = hookedNamecall or virtualInstMt.__namecall
+				hookedNamecall = if fn == virtualInstMt.__namecall then nil else fn
+				return old
+			end
+			error(`cannot hook metamethod '{methodName}'`, 0)
+		end,
+		getNamecallMethod = function(): string? return currentNamecallMethod end,
+		setNamecallMethod = function(m: string?) currentNamecallMethod = m end,
+		emitLog = emitLogMessage,
 		cloneRef = function(inst: any): any
 			local d = instData[inst]
 			if not d then

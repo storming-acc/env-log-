@@ -1,6 +1,8 @@
 --!strict
 -- json.luau: JSON encoder/decoder used by HttpService and envlog IPC.
 
+local crypto = require("./crypto")
+
 local json = {}
 
 local ESCAPE_MAP: { [string]: string } = {
@@ -67,6 +69,10 @@ local function encodeValue(val: any, seen: { [any]: boolean }): string
 		return string.format("%.17g", val)
 	elseif t == "string" then
 		return encodeString(val)
+	elseif t == "buffer" then
+		local z = crypto.zstdCompress(buffer.tostring(val :: buffer))
+		local zb64 = crypto.base64Encode(z)
+		return '{"m":null,"t":"buffer","zbase64":' .. encodeString(zb64) .. "}"
 	elseif t == "table" then
 		if seen[val] then
 			error("Cannot encode cyclic table to JSON", 0)
@@ -242,7 +248,7 @@ local function decodeArray(s: string, pos: number): ({ any }, number)
 	end
 end
 
-local function decodeObject(s: string, pos: number): ({ [string]: any }, number)
+local function decodeObject(s: string, pos: number): (any, number)
 	local obj: { [string]: any } = {}
 	pos = skipWs(s, pos)
 	if string.sub(s, pos, pos) == "}" then
@@ -265,6 +271,14 @@ local function decodeObject(s: string, pos: number): ({ [string]: any }, number)
 		pos = skipWs(s, pos)
 		local sep = string.sub(s, pos, pos)
 		if sep == "}" then
+			if obj.t == "buffer" then
+				if type(obj.zbase64) == "string" then
+					local compressed = crypto.base64Decode(obj.zbase64, true)
+					return buffer.fromstring(crypto.zstdDecompress(compressed)), pos + 1
+				elseif type(obj.base64) == "string" then
+					return buffer.fromstring(crypto.base64Decode(obj.base64, true)), pos + 1
+				end
+			end
 			return obj, pos + 1
 		elseif sep == "," then
 			pos = skipWs(s, pos + 1)

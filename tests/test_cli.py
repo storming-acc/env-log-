@@ -82,7 +82,7 @@ class EnvlogCliTests(unittest.TestCase):
             "part.Parent = workspace\n"
             'print("Part", 10)\n',
         )
-        self.assertIn("SUMMARY\tevents=5\tops=655\tinstances=1", stderr)
+        self.assertIn("SUMMARY\tevents=5\tops=665\tinstances=1", stderr)
         self.assertIn("service:Players=1", stderr)
 
     def test_file_input_raw_and_filter_and_no_summary(self) -> None:
@@ -224,17 +224,36 @@ class EnvlogCliTests(unittest.TestCase):
 
     def test_roblox_fidelity_guards_and_enums(self) -> None:
         snippet = (
-            b'assert(getmetatable("").__index == string)\n'
+            b'assert(getmetatable("") == "The metatable is locked")\n'
             b'assert(RaycastParams.new().FilterType == Enum.RaycastFilterType.Exclude)\n'
             b'assert(game.PlaceId > 0 and game:IsLoaded())\n'
             b'assert(not pcall(function() return Instance.new("NotAClass") end))\n'
             b'assert(not pcall(function() return game:GetService("NotAService") end))\n'
-            b'assert(game:FindService("NotAService") == nil)\n'
+            b'assert(not pcall(function() return game:FindService("NotAService") end))\n'
+            b'assert(game:FindService("Part") == nil)\n'
+            b'assert(game:FindService("SoundService") ~= nil)\n'
             b'print(Enum.Font.GothamMedium.Value, #Enum:GetEnums())\n'
         )
         res = run_cli(["-", "--raw", "--no-summary"], stdin_bytes=snippet, luau_bin=self.luau_bin)
         self.assertEqual(res.returncode, 0)
         self.assertEqual(res.stdout.decode("utf-8"), "18\t664\n")
+
+    def test_strict_members_flag(self) -> None:
+        res_default = run_cli(
+            ["-", "--raw", "--no-summary"],
+            stdin_bytes=b'local p = Instance.new("Part")\nprint(p.NoSuchMember)\n',
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(res_default.returncode, 0)
+        self.assertEqual(res_default.stdout.decode("utf-8"), "nil\n")
+
+        res_strict = run_cli(
+            ["-", "--strict-members", "--strict-exit", "--no-summary"],
+            stdin_bytes=b'local p = Instance.new("Part")\nprint(p.NoSuchMember)\n',
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(res_strict.returncode, 1)
+        self.assertIn('NoSuchMember is not a valid member of Part "Part"', res_strict.stderr.decode("utf-8"))
 
     def test_executor_default_and_no_executor_opt_out(self) -> None:
         vanilla = run_cli(
