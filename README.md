@@ -123,7 +123,7 @@ SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 ## Files
 
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
-- `deobf.py` — Obfuscator detector and static deobfuscation/formatting passes (`LPH_*` macros, escape/string/base64 decoding, constant/bit32 folding, array-rotation & constant-table inlining, dead-code removal, loader unwrapping, confusable identifier renaming)
+- `deobf.py` — Obfuscator detector and static deobfuscation/formatting passes (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `PSU`, `Prometheus`, `WeAreDevs`, `LuaObfuscator`: `LPH_*` macros, escape/string/base64 decoding, constant/bit32 folding, array-rotation & constant-table inlining, table-register promotion, constant-local propagation, numeric CFF state-machine unflattening, dead-code removal, loader unwrapping, MoonVeil VM dump string extraction, confusable identifier renaming)
 - `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
 - `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
 - `executor.luau` — Virtual executor (UNC) globals and in-memory filesystem (enabled by default)

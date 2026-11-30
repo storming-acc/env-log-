@@ -21,8 +21,12 @@ from __future__ import annotations
 import ast
 import base64
 import math
+import os
 import re
+import subprocess
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -499,6 +503,15 @@ def detect_obfuscator(source: str) -> DetectionResult:
     # PSU signatures
     if re.search(r"Obfuscated\s+using\s+PSU|PSU\s+Obfuscator", source, re.I) or "PSU|" in source:
         add("PSU", "PSU watermark/chunk prefix", True)
+
+    # MoonVeil (v1.4.x) signatures
+    mv_ver = re.search(r"MoonVeil(?:\s+Obfuscator)?\s+v?([\d.]+)", source, re.I)
+    if mv_ver:
+        add("MoonVeil", f"MoonVeil v{mv_ver.group(1)} watermark", False)
+    if re.search(r"local\s+[\w,\s]+=\s*(?:type|getmetatable|pairs|bit32\s*\.\s*bxor)(?:\s*,\s*(?:type|getmetatable|pairs|bit32\s*\.\s*bxor)){3}", source):
+        add("MoonVeil", "MoonVeil chunk prologue (type/getmetatable/pairs/bit32.bxor)", False)
+    if re.search(r"(?:=\s*\(function|local\s+function\s+[A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)\s*\1\s*=\s*([A-Za-z_]\w*)\s*\(\s*\1\s*\)", source):
+        add("MoonVeil", "MoonVeil VM entry pattern", True)
 
     # Moonsec (v2/v3) signatures
     if re.search(r"MoonSec\s*(?:V[23])?|protected\s+by\s+MoonSec", source, re.I):
@@ -1863,6 +1876,700 @@ def format_luau(tokens: list[Token], indent_str: str = "\t") -> str:
 
 
 # =============================================================================
+# Pass 7.5: Table-Register Promotion, Constant-Local Propagation & CFF Unflattening
+# =============================================================================
+
+def _pass_promote_table_registers(nt: list[Token]) -> tuple[list[Token], bool]:
+    """Promote single-scope register tables `local R = {}` with constant-only key accesses to scalar locals."""
+    n = len(nt)
+    decl_counts: dict[str, int] = {}
+    existing_idents: set[str] = set()
+    for i, t in enumerate(nt):
+        if t.kind == "ident":
+            existing_idents.add(t.text)
+            if i > 0 and nt[i - 1].kind == "kw" and nt[i - 1].text in ("local", "for"):
+                decl_counts[t.text] = decl_counts.get(t.text, 0) + 1
+
+    candidates: dict[str, tuple[int, int]] = {}  # name -> (decl_idx, end_brace_idx)
+    i = 0
+    while i + 4 < n:
+        if (
+            nt[i].kind == "kw"
+            and nt[i].text == "local"
+            and nt[i + 1].kind == "ident"
+            and nt[i + 2].text == "="
+            and nt[i + 3].text == "{"
+            and nt[i + 4].text == "}"
+        ):
+            name = nt[i + 1].text
+            if decl_counts.get(name, 0) == 1:
+                candidates[name] = (i, i + 4)
+        i += 1
+
+    if not candidates:
+        return nt, False
+
+    promoted_slots: dict[str, dict[Any, str]] = {}
+    for name, (decl_i, end_i) in candidates.items():
+        slots: dict[Any, str] = {}
+        valid = True
+        for k in range(end_i + 1, n):
+            if nt[k].kind != "ident" or nt[k].text != name:
+                continue
+            prev_t = nt[k - 1] if k > 0 else None
+            if prev_t is not None and prev_t.text in (".", ":"):
+                continue
+            # Parameter shadowing check
+            if prev_t is not None and prev_t.text in ("(", ",") and any(
+                nt[m].text == "function" for m in range(max(0, k - 8), k)
+            ):
+                valid = False
+                break
+            # Must be `name[const_lit]` or `name.ident` (and NOT `name:Method`)
+            if k + 3 < n and nt[k + 1].text == "[" and nt[k + 3].text == "]":
+                ok_k, kv = _eval_literal_token(nt[k + 2])
+                if ok_k and kv is not None and not isinstance(kv, bool):
+                    slots.setdefault(kv, "")
+                    continue
+            if k + 2 < n and nt[k + 1].text == "." and nt[k + 2].kind == "ident":
+                slots.setdefault(nt[k + 2].text, "")
+                continue
+            valid = False
+            break
+        if valid and slots:
+            # Assign non-colliding local variable names
+            for key in slots:
+                if isinstance(key, str) and is_valid_ident(key):
+                    base_nm = f"{name}_{key}"
+                elif isinstance(key, (int, float)):
+                    base_nm = f"{name}_{format_lua_number(key).replace('-', 'm').replace('.', '_')}"
+                else:
+                    base_nm = f"{name}_k"
+                cand_nm = base_nm
+                suffix = 1
+                while cand_nm in existing_idents or cand_nm in LUAU_KEYWORDS:
+                    suffix += 1
+                    cand_nm = f"{base_nm}_{suffix}"
+                existing_idents.add(cand_nm)
+                slots[key] = cand_nm
+            promoted_slots[name] = slots
+
+    if not promoted_slots:
+        return nt, False
+
+    out: list[Token] = []
+    changed = False
+    i = 0
+    while i < n:
+        # Replace `local R = {}` with separate `local R_1 ; local R_2 ; ...` declarations
+        if i + 4 < n and nt[i].text == "local" and nt[i + 1].kind == "ident" and nt[i + 1].text in promoted_slots and nt[i + 2].text == "=" and nt[i + 3].text == "{" and nt[i + 4].text == "}":
+            slots = promoted_slots[nt[i + 1].text]
+            for si, var_nm in enumerate(slots.values()):
+                if si > 0:
+                    out.append(Token("punct", ";"))
+                out.append(Token("kw", "local"))
+                out.append(Token("ident", var_nm))
+            out.append(Token("punct", ";"))
+            changed = True
+            i += 5
+            continue
+
+        if nt[i].kind == "ident" and nt[i].text in promoted_slots:
+            prev_t = out[-1] if out else None
+            if prev_t is None or prev_t.text not in (".", ":"):
+                slots = promoted_slots[nt[i].text]
+                if i + 3 < n and nt[i + 1].text == "[" and nt[i + 3].text == "]":
+                    ok_k, kv = _eval_literal_token(nt[i + 2])
+                    if ok_k and kv in slots:
+                        out.append(Token("ident", slots[kv]))
+                        changed = True
+                        i += 4
+                        continue
+                if i + 2 < n and nt[i + 1].text == "." and nt[i + 2].kind == "ident" and nt[i + 2].text in slots:
+                    out.append(Token("ident", slots[nt[i + 2].text]))
+                    changed = True
+                    i += 3
+                    continue
+
+        out.append(nt[i])
+        i += 1
+
+    return out, changed
+
+
+def _pass_propagate_const_locals(nt: list[Token], *, allow_inline_init: bool = True) -> tuple[list[Token], bool]:
+    """Propagate single-assignment scalar constant locals (e.g. `local x; x = 1` or `local x = "a"`)."""
+    n = len(nt)
+    decl_counts: dict[str, int] = {}
+    decl_block: dict[str, int] = {}
+    write_counts: dict[str, int] = {}
+    write_idx: dict[str, int] = {}
+    read_counts: dict[str, int] = {}
+    first_read_idx: dict[str, int] = {}
+    const_vals: dict[str, Token] = {}
+    uninit_locals: set[str] = set()
+
+    def _is_scalar_lit(tok: Token) -> bool:
+        return tok.kind in ("number", "string", "lstring") or (
+            tok.kind == "kw" and tok.text in ("true", "false", "nil")
+        )
+
+    # Identify multi-var `local a, b, ...` declarations and function param lists to never corrupt them
+    multi_decl_idents: set[int] = set()
+    for idx, tok in enumerate(nt):
+        if tok.kind == "kw" and tok.text == "local" and idx + 1 < n and nt[idx + 1].kind == "ident":
+            k = idx + 1
+            if k + 1 < n and nt[k + 1].text == ",":
+                while k < n and nt[k].kind == "ident":
+                    multi_decl_idents.add(k)
+                    if k + 1 < n and nt[k + 1].text == ",":
+                        k += 2
+                    else:
+                        break
+
+    block_stack: list[int] = [0]
+    next_block_id = 1
+    in_if_expr = False
+    for i, t in enumerate(nt):
+        if t.kind == "kw":
+            if t.text in ("then", "do", "function", "repeat"):
+                # Note: `if cond then` ternary expression vs statement doesn't hurt block_stack (balanced by `end` for statements)
+                # For Luau expression `if a then b else c` (no `end`), only push on statement `if`/`while`/`for`/`do`/`function`/`repeat`:
+                if t.text == "then":
+                    # Distinguish Luau `if ... then ... else ...` expression from statement `if ... then ... end`
+                    # If preceded on same level by `=`/`(`/`return`/`,`/`op`, don't push (no `end` token)
+                    in_if_expr = False
+                    for m in range(i - 1, -1, -1):
+                        if nt[m].kind == "kw" and nt[m].text == "if":
+                            if m > 0 and nt[m - 1].text in ("=", "(", ",", "return") or (m > 0 and nt[m - 1].kind == "op"):
+                                in_if_expr = True
+                            break
+                    if not in_if_expr:
+                        block_stack.append(next_block_id)
+                        next_block_id += 1
+                else:
+                    block_stack.append(next_block_id)
+                    next_block_id += 1
+            elif t.text in ("elseif", "else"):
+                if not in_if_expr and block_stack:
+                    block_stack[-1] = next_block_id
+                    next_block_id += 1
+            elif t.text in ("end", "until"):
+                if len(block_stack) > 1:
+                    block_stack.pop()
+                in_if_expr = False
+
+        if t.kind != "ident":
+            continue
+        cur_block = block_stack[-1]
+        prev_t = nt[i - 1] if i > 0 else None
+        nxt_t = nt[i + 1] if i + 1 < n else None
+        if prev_t is not None and prev_t.text in (".", ":"):
+            continue
+        if i in multi_decl_idents:
+            decl_counts[t.text] = decl_counts.get(t.text, 0) + 2
+            continue
+        # Table literal key skip `{ x = 1 }` or `, x = 1`
+        if prev_t is not None and prev_t.text in ("{", ",") and nxt_t is not None and nxt_t.text == "=":
+            continue
+        if prev_t is not None and prev_t.kind == "kw" and prev_t.text in ("local", "for", "function"):
+            decl_counts[t.text] = decl_counts.get(t.text, 0) + 1
+            decl_block[t.text] = cur_block
+            if prev_t.text == "local" and nxt_t is not None and nxt_t.text == "=" and i + 2 < n:
+                after_val = nt[i + 3] if i + 3 < n else None
+                if (
+                    allow_inline_init
+                    and _is_scalar_lit(nt[i + 2])
+                    and (after_val is None or (after_val.text not in (",", ".", ":", "[", "(") and after_val.kind != "op"))
+                ):
+                    write_counts[t.text] = write_counts.get(t.text, 0) + 1
+                    write_idx[t.text] = i
+                    const_vals[t.text] = nt[i + 2]
+                else:
+                    write_counts[t.text] = write_counts.get(t.text, 0) + 2
+            elif prev_t.text == "local" and (nxt_t is None or nxt_t.text != "="):
+                uninit_locals.add(t.text)
+            else:
+                write_counts[t.text] = write_counts.get(t.text, 0) + 2
+            continue
+
+        # Check function params
+        if prev_t is not None and prev_t.text in ("(", ",") and any(
+            nt[m].text == "function" for m in range(max(0, i - 8), i)
+        ):
+            decl_counts[t.text] = decl_counts.get(t.text, 0) + 2
+            continue
+
+        # Write target `x = ...` or `x += ...` or `x.y = ...` or `x[i] = ...`
+        if nxt_t is not None and nxt_t.text in ("=", "+=", "-=", "*=", "/=", "//=", "%=", "..="):
+            write_counts[t.text] = write_counts.get(t.text, 0) + 1
+            write_idx[t.text] = i
+            after_val = nt[i + 3] if i + 3 < n else None
+            if (
+                nxt_t.text == "="
+                and i + 2 < n
+                and cur_block == decl_block.get(t.text)
+                and _is_scalar_lit(nt[i + 2])
+                and (after_val is None or (after_val.text not in (",", ".", ":", "[", "(") and after_val.kind != "op"))
+            ):
+                if prev_t is None or prev_t.text not in ("{", ",", "then", "do", "else"):
+                    const_vals[t.text] = nt[i + 2]
+                else:
+                    write_counts[t.text] += 1
+            else:
+                write_counts[t.text] += 1
+            continue
+        if nxt_t is not None and nxt_t.text in (".", "["):
+            j = i + 1
+            mut = False
+            while j < n and j < i + 8:
+                if nt[j].text == "=":
+                    mut = True
+                    break
+                if nt[j].text in (";", "then", "do", "end", "return", "local"):
+                    break
+                j += 1
+            if mut:
+                write_counts[t.text] = write_counts.get(t.text, 0) + 2
+                continue
+
+        read_counts[t.text] = read_counts.get(t.text, 0) + 1
+        if t.text not in first_read_idx:
+            first_read_idx[t.text] = i
+
+    inlinable: dict[str, Token] = {
+        nm: val_tok
+        for nm, val_tok in const_vals.items()
+        if decl_counts.get(nm, 0) == 1
+        and write_counts.get(nm, 0) == 1
+        and read_counts.get(nm, 0) >= 1
+        and first_read_idx.get(nm, n + 1) > write_idx.get(nm, -1)
+    }
+    dead_uninit: set[str] = {
+        nm
+        for nm in uninit_locals
+        if decl_counts.get(nm, 0) == 1 and write_counts.get(nm, 0) == 0 and read_counts.get(nm, 0) == 0
+    }
+    if not inlinable and not dead_uninit:
+        return nt, False
+
+    out: list[Token] = []
+    changed = False
+    i = 0
+    while i < n:
+        # Drop `local x = <lit>` when x is inlinable
+        if i + 3 < n and nt[i].text == "local" and nt[i + 1].kind == "ident" and nt[i + 1].text in inlinable and nt[i + 2].text == "=":
+            changed = True
+            i += 4
+            if i < n and nt[i].text == ";":
+                i += 1
+            continue
+        # Drop single-var `local x` when x is inlinable or dead_uninit
+        if i + 1 < n and nt[i].text == "local" and nt[i + 1].kind == "ident" and nt[i + 1].text in (inlinable.keys() | dead_uninit) and (i + 2 >= n or nt[i + 2].text not in ("=", ",")):
+            changed = True
+            i += 2
+            if i < n and nt[i].text == ";":
+                i += 1
+            continue
+        if i + 2 < n and nt[i].kind == "ident" and nt[i].text in inlinable and nt[i + 1].text == "=":
+            prev_t = out[-1] if out else None
+            if prev_t is None or prev_t.text not in (".", ":", "{", ","):
+                changed = True
+                i += 3
+                if i < n and nt[i].text == ";":
+                    i += 1
+                continue
+
+        if nt[i].kind == "ident" and nt[i].text in inlinable:
+            prev_t = out[-1] if out else None
+            if prev_t is None or prev_t.text not in (".", ":"):
+                val_tok = inlinable[nt[i].text]
+                nxt_after = nt[i + 1] if i + 1 < n else None
+                if val_tok.kind in ("string", "lstring") and nxt_after is not None and nxt_after.text in (".", ":", "[", "("):
+                    out.append(Token("punct", "("))
+                    out.append(val_tok)
+                    out.append(Token("punct", ")"))
+                else:
+                    out.append(val_tok)
+                changed = True
+                i += 1
+                continue
+
+        out.append(nt[i])
+        i += 1
+    return out, changed
+
+
+def _eval_cff_cond(cond_toks: list[Token], state_var: str, s_val: int | float) -> bool | None:
+    """Evaluate a pure dispatcher condition on `state_var` against numeric `s_val`."""
+    # Strip balanced outer parens
+    toks = cond_toks
+    while len(toks) >= 2 and toks[0].text == "(" and _find_matching(toks, 0, "(", ")") == len(toks) - 1:
+        toks = toks[1:-1]
+    if not toks:
+        return None
+    if toks[0].text == "not":
+        sub = _eval_cff_cond(toks[1:], state_var, s_val)
+        return (not sub) if sub is not None else None
+    # Split top-level `or` then `and`
+    for op in ("or", "and"):
+        depth = 0
+        for idx, t in enumerate(toks):
+            if t.text in ("(", "[", "{"):
+                depth += 1
+            elif t.text in (")", "]", "}"):
+                depth -= 1
+            elif depth == 0 and t.kind == "kw" and t.text == op:
+                lv = _eval_cff_cond(toks[:idx], state_var, s_val)
+                rv = _eval_cff_cond(toks[idx + 1 :], state_var, s_val)
+                if lv is None or rv is None:
+                    return None
+                return (lv or rv) if op == "or" else (lv and rv)
+    # Comparison `<var> <op> <num>` or `<num> <op> <var>`
+    if len(toks) == 3 and toks[1].text in ("==", "~=", "<", "<=", ">", ">="):
+        a, op, b = toks[0], toks[1].text, toks[2]
+        va: int | float | None = s_val if (a.kind == "ident" and a.text == state_var) else (parse_lua_number(a.text) if a.kind == "number" else None)
+        vb: int | float | None = s_val if (b.kind == "ident" and b.text == state_var) else (parse_lua_number(b.text) if b.kind == "number" else None)
+        if va is None or vb is None:
+            return None
+        if op == "==":
+            return va == vb
+        if op == "~=":
+            return va != vb
+        if op == "<":
+            return va < vb
+        if op == "<=":
+            return va <= vb
+        if op == ">":
+            return va > vb
+        if op == ">=":
+            return va >= vb
+    return None
+
+
+def _dispatch_cff_tree(body: list[Token], state_var: str, s_val: int | float) -> list[Token] | None:
+    """Walk binary-search or if/elseif dispatch tree inside a CFF `while` loop for numeric `s_val`."""
+    cur = body
+    for _depth in range(32):
+        # Single `if ... then ... end` spanning entire `cur`?
+        if len(cur) >= 4 and cur[0].kind == "kw" and cur[0].text == "if":
+            parsed = _find_matching_if_end(cur, 0)
+            if parsed is not None and parsed[1] == len(cur) - 1:
+                branches, end_idx = parsed
+                # Only treat `if` as a dispatcher node if ALL branch conditions evaluate purely on `state_var`
+                chosen_body: list[Token] | None = None
+                all_state_conds = True
+                for bi, (bkw, bpos) in enumerate(branches):
+                    next_pos = branches[bi + 1][1] if bi + 1 < len(branches) else end_idx
+                    if bkw == "else":
+                        if chosen_body is None:
+                            chosen_body = cur[bpos + 1 : next_pos]
+                        break
+                    # Find `then`
+                    then_idx = None
+                    for k in range(bpos + 1, next_pos):
+                        if cur[k].kind == "kw" and cur[k].text == "then":
+                            then_idx = k
+                            break
+                    if then_idx is None:
+                        all_state_conds = False
+                        break
+                    cond_res = _eval_cff_cond(cur[bpos + 1 : then_idx], state_var, s_val)
+                    if cond_res is None:
+                        all_state_conds = False
+                        break
+                    if cond_res and chosen_body is None:
+                        chosen_body = cur[then_idx + 1 : next_pos]
+                if all_state_conds:
+                    if chosen_body is None:
+                        return []
+                    cur = chosen_body
+                    continue
+        return cur
+    return None
+
+
+def _extract_cff_leaf(leaf: list[Token], state_var: str) -> tuple[str, Any] | None:
+    """Parse leaf body ending in `S = N` or `if cond then ... S = A else ... S = B end`."""
+    if not leaf:
+        return None
+    # Reject if `state_var` is referenced in middle except final transition
+    # Case 1: trailing `state_var = <num>`
+    if len(leaf) >= 3 and leaf[-3].kind == "ident" and leaf[-3].text == state_var and leaf[-2].text == "=" and leaf[-1].kind == "number":
+        nxt = parse_lua_number(leaf[-1].text)
+        prefix = leaf[:-3]
+        if nxt is not None and all(t.text != state_var for t in prefix):
+            return ("step", (prefix, nxt))
+    # Case 2: trailing `if cond then ... S = A else ... S = B end`
+    # Locate matching `if` for trailing `end`
+    if leaf[-1].kind == "kw" and leaf[-1].text == "end":
+        for idx in range(len(leaf) - 1, -1, -1):
+            if leaf[idx].kind == "kw" and leaf[idx].text == "if":
+                parsed = _find_matching_if_end(leaf, idx)
+                if parsed is not None and parsed[1] == len(leaf) - 1:
+                    branches, end_idx = parsed
+                    if len(branches) == 2 and branches[0][0] == "if" and branches[1][0] == "else":
+                        prefix = leaf[:idx]
+                        if any(t.text == state_var for t in prefix):
+                            return None
+                        then_pos = None
+                        for k in range(idx + 1, branches[1][1]):
+                            if leaf[k].kind == "kw" and leaf[k].text == "then":
+                                then_pos = k
+                                break
+                        if then_pos is None:
+                            return None
+                        cond = leaf[idx + 1 : then_pos]
+                        b1 = leaf[then_pos + 1 : branches[1][1]]
+                        b2 = leaf[branches[1][1] + 1 : end_idx]
+                        r1 = _extract_cff_leaf(b1, state_var)
+                        r2 = _extract_cff_leaf(b2, state_var)
+                        if r1 and r1[0] == "step" and r2 and r2[0] == "step":
+                            return ("branch", (prefix, cond, r1[1][0], r1[1][1], r2[1][0], r2[1][1]))
+                    break
+    return None
+
+
+def _pass_unflatten_cff(nt: list[Token]) -> tuple[list[Token], bool]:
+    """Unflatten acyclic numeric `local S = START; while S ~= END do ... end` state machines."""
+    n = len(nt)
+    out: list[Token] = []
+    changed = False
+    i = 0
+    while i < n:
+        # Match `local S = <num> while S ~= <end_num> do ... end`
+        if (
+            i + 9 < n
+            and nt[i].kind == "kw"
+            and nt[i].text == "local"
+            and nt[i + 1].kind == "ident"
+            and nt[i + 2].text == "="
+            and nt[i + 3].kind == "number"
+            and nt[i + 4].kind == "kw"
+            and nt[i + 4].text == "while"
+            and nt[i + 5].kind == "ident"
+            and nt[i + 5].text == nt[i + 1].text
+            and nt[i + 6].text == "~="
+            and nt[i + 7].kind == "number"
+            and nt[i + 8].kind == "kw"
+            and nt[i + 8].text == "do"
+        ):
+            s_var = nt[i + 1].text
+            start_val = parse_lua_number(nt[i + 3].text)
+            end_val = parse_lua_number(nt[i + 7].text)
+            # Find matching `end` for `while ... do`
+            depth = 1
+            j = i + 9
+            while j < n and depth > 0:
+                if nt[j].kind == "kw":
+                    if nt[j].text in ("if", "do", "function", "repeat"):
+                        depth += 1
+                    elif nt[j].text in ("end", "until"):
+                        depth -= 1
+                j += 1
+            if depth == 0 and start_val is not None and end_val is not None:
+                while_end = j - 1
+                # Ensure `s_var` does not appear after the while loop
+                used_after = any(t.kind == "ident" and t.text == s_var for t in nt[while_end + 1 :])
+                if not used_after:
+                    while_body = nt[i + 9 : while_end]
+
+                    def reachable_set(st: int | float, limit: int = 128) -> dict[int | float, int] | None:
+                        dist: dict[int | float, int] = {}
+                        queue: list[tuple[int | float, int]] = [(st, 0)]
+                        while queue:
+                            cur_s, d = queue.pop(0)
+                            if cur_s in dist or cur_s == end_val:
+                                continue
+                            if d > limit:
+                                return None
+                            dist[cur_s] = d
+                            leaf_toks = _dispatch_cff_tree(while_body, s_var, cur_s)
+                            if leaf_toks is None:
+                                return None
+                            parsed_leaf = _extract_cff_leaf(leaf_toks, s_var)
+                            if parsed_leaf is None:
+                                return None
+                            if parsed_leaf[0] == "step":
+                                queue.append((parsed_leaf[1][1], d + 1))
+                            else:
+                                _, _, _, n1, _, n2 = parsed_leaf[1]
+                                queue.append((n1, d + 1))
+                                queue.append((n2, d + 1))
+                        return dist
+
+                    def unflatten_from(cur_s: int | float, stop_at: int | float, active: set[int | float], steps: int = 0) -> list[Token] | None:
+                        res_toks: list[Token] = []
+                        while cur_s != stop_at:
+                            if steps > 128 or cur_s in active:
+                                return None
+                            steps += 1
+                            active.add(cur_s)
+                            leaf_toks = _dispatch_cff_tree(while_body, s_var, cur_s)
+                            if leaf_toks is None:
+                                return None
+                            parsed_leaf = _extract_cff_leaf(leaf_toks, s_var)
+                            if parsed_leaf is None:
+                                return None
+                            if parsed_leaf[0] == "step":
+                                prefix, nxt_s = parsed_leaf[1]
+                                res_toks.extend(prefix)
+                                cur_s = nxt_s
+                            else:
+                                prefix, cond, b1, n1, b2, n2 = parsed_leaf[1]
+                                res_toks.extend(prefix)
+                                d1 = reachable_set(n1)
+                                d2 = reachable_set(n2)
+                                if d1 is None or d2 is None:
+                                    return None
+                                common = [s for s in d1 if s in d2]
+                                if common:
+                                    join = min(common, key=lambda s: d1[s] + d2[s])
+                                else:
+                                    join = end_val
+                                sub1 = unflatten_from(n1, join, set(active), steps)
+                                sub2 = unflatten_from(n2, join, set(active), steps)
+                                if sub1 is None or sub2 is None:
+                                    return None
+                                res_toks.append(Token("kw", "if"))
+                                res_toks.extend(cond)
+                                res_toks.append(Token("kw", "then"))
+                                res_toks.extend(b1)
+                                res_toks.extend(sub1)
+                                res_toks.append(Token("kw", "else"))
+                                res_toks.extend(b2)
+                                res_toks.extend(sub2)
+                                res_toks.append(Token("kw", "end"))
+                                cur_s = join
+                        return res_toks
+
+                    reconstructed = unflatten_from(start_val, end_val, set())
+                    if reconstructed is not None:
+                        out.extend(reconstructed)
+                        changed = True
+                        i = while_end + 1
+                        continue
+
+        out.append(nt[i])
+        i += 1
+    return out, changed
+
+
+# =============================================================================
+# MoonVeil VM Constant / Proto Dumper (via sandboxed Luau CLI)
+# =============================================================================
+
+_MV_CHUNK_RE = re.compile(
+    r"local\s+[\w,\s]+=\s*(?:type|getmetatable|pairs|bit32\s*\.\s*bxor)(?:\s*,\s*(?:type|getmetatable|pairs|bit32\s*\.\s*bxor)){3}"
+)
+_MV_ENTRY_RE = re.compile(
+    r"(?:=\s*\(function|local\s+function\s+[A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)\s*\1\s*=\s*([A-Za-z_]\w*)\s*\(\s*\1\s*\)"
+)
+
+_MV_DUMP_PRELUDE = """
+require = function() error("require is disabled", 0) end
+io = nil
+os = { clock = os.clock, date = os.date, difftime = os.difftime, time = os.time }
+local __hexs = {}
+for i = 0, 255 do __hexs[i] = string.format("%02x", i) end
+local function __hex(s)
+	local t = table.create(#s)
+	for i = 1, #s do t[i] = __hexs[string.byte(s, i)] end
+	return table.concat(t)
+end
+local function __num(n)
+	if n ~= n then return "nan" end
+	if n == math.huge then return "inf" end
+	if n == -math.huge then return "-inf" end
+	if n == math.floor(n) and math.abs(n) < 2^53 then return string.format("%d", n) end
+	return string.format("%.17g", n)
+end
+function __MVDUMP(root, extra)
+	local ids, order, out = {}, {}, {}
+	local function val(v)
+		local tv = type(v)
+		if tv == "nil" then return "z" end
+		if tv == "boolean" then return v and "T" or "F" end
+		if tv == "number" then return "n" .. __num(v) end
+		if tv == "string" then return "s" .. __hex(v) end
+		if tv == "table" then
+			if not ids[v] then ids[v] = #order + 1; order[#order + 1] = v end
+			return "t" .. ids[v]
+		end
+		return "u" .. tv
+	end
+	out[1] = "R " .. val(root)
+	if extra ~= nil then out[#out + 1] = "X " .. val(extra) end
+	local i = 1
+	while i <= #order do
+		local t = order[i]
+		local parts = {"T", tostring(i)}
+		for k, v in pairs(t) do parts[#parts + 1] = val(k) .. "=" .. val(v) end
+		out[#out + 1] = table.concat(parts, " ")
+		i += 1
+	end
+	print("@@MVDUMP_BEGIN")
+	print(table.concat(out, "\\n"))
+	print("@@MVDUMP_END")
+end
+local __mvcalls = 0
+function __MVHOOK(md, pf, which)
+	__mvcalls += 1
+	__MVDUMP(md, pf)
+	if __mvcalls >= which then error("__MVDUMP_DONE", 0) end
+end
+"""
+
+
+def extract_moonveil_vm_dump(source: str, luau_bin: str | None) -> tuple[int, list[str]]:
+    """Run MoonVeil's loader entry inside an isolated `luau` process to extract VM proto strings."""
+    if not luau_bin:
+        return (0, [])
+    m_chunk = _MV_CHUNK_RE.search(source)
+    chunk = source[m_chunk.start() :] if m_chunk else source
+    m_entry = _MV_ENTRY_RE.search(chunk)
+    if not m_entry:
+        return (0, [])
+    a = m_entry.group(1)
+    b = m_entry.group(2)
+    hook = f" __MVHOOK({a},{b},6) "
+    patched = chunk[: m_entry.end()] + hook + chunk[m_entry.end() :]
+    script = _MV_DUMP_PRELUDE + "\n" + patched
+
+    with tempfile.TemporaryDirectory(prefix="mv_dump_") as td:
+        p = Path(td) / "mv.luau"
+        p.write_bytes(script.encode("latin-1", errors="replace"))
+        try:
+            proc = subprocess.run(
+                [luau_bin, str(p)],
+                capture_output=True,
+                timeout=5.0,
+            )
+            text = proc.stdout.decode("latin-1", errors="replace")
+        except (subprocess.TimeoutExpired, OSError):
+            return (0, [])
+
+    blocks = text.split("@@MVDUMP_BEGIN")[1:]
+    strings: list[str] = []
+    seen: set[str] = set()
+    for blk in blocks:
+        end_idx = blk.find("@@MVDUMP_END")
+        body = blk[:end_idx] if end_idx >= 0 else blk
+        for line in body.splitlines():
+            for tok in line.split():
+                for part in tok.split("="):
+                    if part.startswith("s") and len(part) >= 7:
+                        try:
+                            s = bytes.fromhex(part[1:]).decode("utf-8", errors="ignore")
+                            if 3 <= len(s) <= 200 and all(0x20 <= ord(c) <= 0x7E for c in s) and s not in seen:
+                                seen.add(s)
+                                strings.append(s)
+                        except ValueError:
+                            pass
+    return (len(blocks), strings)
+
+
+# =============================================================================
 # Public Static Deobfuscation Entrypoint
 # =============================================================================
 
@@ -1890,11 +2597,25 @@ def _extract_notable_strings(tokens: list[Token], limit: int = 40) -> list[str]:
     return out
 
 
-def deobfuscate(source: str, *, rename_vars: bool = True, format_output: bool = True) -> DeobfResult:
+def deobfuscate(
+    source: str,
+    *,
+    rename_vars: bool = True,
+    format_output: bool = True,
+    luau_bin: str | None = None,
+) -> DeobfResult:
     detection = detect_obfuscator(source)
     passes: list[str] = []
     current = source
     unwrapped = 0
+    mv_layers = 0
+    mv_strings: list[str] = []
+
+    if "MoonVeil" in detection.obfuscators and detection.is_vm_obfuscated and luau_bin:
+        mv_layers, mv_strings = extract_moonveil_vm_dump(source, luau_bin)
+        if mv_layers > 0:
+            passes.append("moonveil_vm_dump")
+            unwrapped += mv_layers
 
     for _layer in range(8):
         toks = tokenize(current)
@@ -1907,7 +2628,7 @@ def deobfuscate(source: str, *, rename_vars: bool = True, format_output: bool = 
         # Separate non-trivia tokens for structural passes while keeping comments if single-layer
         nt = strip_trivia(toks)
 
-        # Fixed-point loop: LPH macros + normalize indexing + rotated tables/const inline + constant/call folding + dead code
+        # Fixed-point loop: LPH macros + normalize indexing + rotated tables/const inline + register promo + const-local prop + folding + dead code + CFF
         for _iter in range(16):
             iter_changed = False
 
@@ -1929,6 +2650,18 @@ def deobfuscate(source: str, *, rename_vars: bool = True, format_output: bool = 
                 if "inline_const_tables" not in passes:
                     passes.append("inline_const_tables")
 
+            nt, c_reg = _pass_promote_table_registers(nt)
+            if c_reg:
+                iter_changed = True
+                if "promote_table_registers" not in passes:
+                    passes.append("promote_table_registers")
+
+            nt, c_prop = _pass_propagate_const_locals(nt, allow_inline_init=bool(detection.obfuscators))
+            if c_prop:
+                iter_changed = True
+                if "propagate_const_locals" not in passes:
+                    passes.append("propagate_const_locals")
+
             nt, c_fold = _pass_fold_calls_and_constants(nt)
             if c_fold:
                 iter_changed = True
@@ -1940,6 +2673,12 @@ def deobfuscate(source: str, *, rename_vars: bool = True, format_output: bool = 
                 iter_changed = True
                 if "remove_dead_code" not in passes:
                     passes.append("remove_dead_code")
+
+            nt, c_cff = _pass_unflatten_cff(nt)
+            if c_cff:
+                iter_changed = True
+                if "unflatten_cff" not in passes:
+                    passes.append("unflatten_cff")
 
             if not iter_changed:
                 break
@@ -2004,6 +2743,12 @@ def deobfuscate(source: str, *, rename_vars: bool = True, format_output: bool = 
                 passes.append("rename_confusables")
 
         extracted = _extract_notable_strings(nt)
+        if mv_strings:
+            seen_s = set(extracted)
+            for s in mv_strings:
+                if s not in seen_s and len(extracted) < 80:
+                    seen_s.add(s)
+                    extracted.append(s)
         detection.extracted_strings = extracted
 
         if format_output:

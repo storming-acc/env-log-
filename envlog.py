@@ -155,7 +155,11 @@ def run_envlog(args: argparse.Namespace) -> int:
 
     deobf_result = None
     if args.deobf or args.deobf_only:
-        deobf_result = deobfuscate(text_source, rename_vars=not args.no_rename)
+        try:
+            luau_bin: str | None = find_luau()
+        except FileNotFoundError:
+            luau_bin = None
+        deobf_result = deobfuscate(text_source, rename_vars=not args.no_rename, luau_bin=luau_bin)
         raw_source = deobf_result.source.encode("utf-8", errors="surrogateescape")
 
     if args.deobf_only:

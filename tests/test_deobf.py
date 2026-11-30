@@ -28,6 +28,10 @@ class DeobfUnitTests(unittest.TestCase):
     def test_obfuscator_detection_families(self) -> None:
         self.assertIn("Luraph", detect_obfuscator("-- Protected using Luraph Obfuscator v14.2\nlocal x = LPH_JIT(function() end)").obfuscators)
         self.assertIn("Moonsec", detect_obfuscator("-- MoonSec V3\nlocal function a(b,c,d) getfenv() end").obfuscators)
+        self.assertIn("MoonVeil", detect_obfuscator("-- MoonVeil Obfuscator v1.4.5\nlocal a, b, c, d = type, getmetatable, pairs, bit32.bxor").obfuscators)
+        mv_vm = detect_obfuscator("local function _mv(a,b)a=c(a) return a end")
+        self.assertIn("MoonVeil", mv_vm.obfuscators)
+        self.assertTrue(mv_vm.is_vm_obfuscated)
         self.assertIn("IronBrew2", detect_obfuscator("local function BitXOR() end local function gBits32() end while true do local _ = Inst[1] break end").obfuscators)
         self.assertIn("PSU", detect_obfuscator("-- Obfuscated using PSU\nlocal blob = 'PSU|1234'").obfuscators)
         self.assertIn("Prometheus", detect_obfuscator("-- This file was protected with Prometheus\nlocal v0 = {'a','b'}\nfor v1 = 1, #v0 do end").obfuscators)
@@ -155,6 +159,93 @@ class DeobfUnitTests(unittest.TestCase):
         self.assertEqual(run_deobf.returncode, 0, run_deobf.stderr.decode("utf-8"))
         self.assertEqual(run_orig.stdout.decode("utf-8"), "A\tB\tC\tTest\t22\n")
         self.assertEqual(run_deobf.stdout.decode("utf-8"), run_orig.stdout.decode("utf-8"))
+
+    def test_moonveil_cff_and_table_register_promotion(self) -> None:
+        luau_bin = resolve_luau()
+        if not luau_bin:
+            self.skipTest("luau CLI binary not found (set LUAU_EXECUTABLE)")
+        mv_cff_src = (
+            "-- MoonVeil Obfuscator v1.4.5\n"
+            "local r = {}\n"
+            "local flag = true\n"
+            "local state = 10\n"
+            "while state ~= 99 do\n"
+            "    if state < 20 then\n"
+            "        if state == 10 then\n"
+            '            r[1] = "Players"\n'
+            "            state = 25\n"
+            "        else\n"
+            '            r[9] = "never"\n'
+            "            state = 99\n"
+            "        end\n"
+            "    else\n"
+            "        if state == 25 then\n"
+            "            if flag then\n"
+            '                r[2] = "OK"\n'
+            "                state = 30\n"
+            "            else\n"
+            '                r[2] = "ALT"\n'
+            "                state = 30\n"
+            "            end\n"
+            "        else\n"
+            "            print(game:GetService(r[1]).Name, r[2])\n"
+            "            state = 99\n"
+            "        end\n"
+            "    end\n"
+            "end\n"
+        )
+        res = deobfuscate(mv_cff_src)
+        self.assertIn("MoonVeil", res.detection.obfuscators)
+        self.assertIn("unflatten_cff", res.passes_applied)
+        self.assertIn("promote_table_registers", res.passes_applied)
+        self.assertNotIn("while state ~= 99", res.source)
+        self.assertNotIn("never", res.source)
+        self.assertIn('"Players"', res.source)
+        self.assertIn("game:GetService", res.source)
+
+        env = os.environ.copy()
+        env["LUAU_EXECUTABLE"] = luau_bin
+        run_orig = subprocess.run(
+            [sys.executable, str(ROOT / "envlog.py"), "-", "--raw", "--no-summary", "--strict-exit"],
+            input=mv_cff_src.encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=15,
+        )
+        run_deobf = subprocess.run(
+            [sys.executable, str(ROOT / "envlog.py"), "-", "--raw", "--no-summary", "--strict-exit"],
+            input=res.source.encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=15,
+        )
+        self.assertEqual(run_orig.returncode, 0, run_orig.stderr.decode("utf-8"))
+        self.assertEqual(run_deobf.returncode, 0, run_deobf.stderr.decode("utf-8"))
+        self.assertEqual(run_orig.stdout.decode("utf-8"), "Players\tOK\n")
+        self.assertEqual(run_deobf.stdout.decode("utf-8"), run_orig.stdout.decode("utf-8"))
+
+    def test_moonveil_vm_dump_extraction(self) -> None:
+        luau_bin = resolve_luau()
+        if not luau_bin:
+            self.skipTest("luau CLI binary not found (set LUAU_EXECUTABLE)")
+        mv_vm_src = (
+            "-- MoonVeil Obfuscator v1.4.5\n"
+            "local type, getmetatable, pairs, bit32_bxor = type, getmetatable, pairs, bit32.bxor\n"
+            "local function decode(tbl)\n"
+            '    return { consts = { "https://example.invalid/payload", "HttpGet", "SecretToken" } }\n'
+            "end\n"
+            "local vm = (function(md, pf)\n"
+            "    md = decode(md)\n"
+            "    return md\n"
+            "end)({ 1, 2, 3 }, { 4 })\n"
+        )
+        res = deobfuscate(mv_vm_src, luau_bin=luau_bin)
+        self.assertIn("MoonVeil", res.detection.obfuscators)
+        self.assertTrue(res.detection.is_vm_obfuscated)
+        self.assertIn("moonveil_vm_dump", res.passes_applied)
+        self.assertGreaterEqual(res.unwrapped_layers, 1)
+        self.assertIn("https://example.invalid/payload", res.extracted_strings)
+        self.assertIn("SecretToken", res.extracted_strings)
 
 
 if __name__ == "__main__":
