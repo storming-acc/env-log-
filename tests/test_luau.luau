@@ -603,8 +603,9 @@ do
 	})
 	check(r7.ok and r7.runtimeError == nil, `runTarget Roblox fidelity failed: {tostring(r7.runtimeError)}`)
 
-	-- Default mode keeps executor globals nil
+	-- Standard Roblox mode (--no-executor / executor = false) keeps executor globals nil
 	local rNoExec = runTarget({
+		executor = false,
 		source = [[
 			assert(getgenv == nil and getrenv == nil and gethui == nil)
 			assert(writefile == nil and readfile == nil and identifyexecutor == nil and getexecutorname == nil)
@@ -612,11 +613,10 @@ do
 			print("vanilla")
 		]],
 	})
-	check(rNoExec.ok and rNoExec.rawPrints[1] == "vanilla", `default vanilla mode leaked executor globals: {tostring(rNoExec.runtimeError)}`)
+	check(rNoExec.ok and rNoExec.rawPrints[1] == "vanilla", `no-executor mode leaked executor globals: {tostring(rNoExec.runtimeError)}`)
 
-	-- Opt-in executor mode
+	-- Default mode enables executor globals
 	local rExec = runTarget({
-		executor = true,
 		source = [[
 			local name, ver = identifyexecutor()
 			assert(name == "Wave" and ver == "1.0" and getexecutorname() == "Wave" and getexecutorversion() == "1.0")

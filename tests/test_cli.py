@@ -236,9 +236,9 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0)
         self.assertEqual(res.stdout.decode("utf-8"), "18\t664\n")
 
-    def test_executor_mode_opt_in_and_virtual_fs(self) -> None:
+    def test_executor_default_and_no_executor_opt_out(self) -> None:
         vanilla = run_cli(
-            ["-", "--raw", "--no-summary"],
+            ["-", "--no-executor", "--raw", "--no-summary"],
             stdin_bytes=b"print(writefile == nil, getgenv == nil, identifyexecutor == nil)\n",
             luau_bin=self.luau_bin,
         )
@@ -251,15 +251,25 @@ class EnvlogCliTests(unittest.TestCase):
             b"g.Parent = gethui()\n"
             b'print(identifyexecutor(), getexecutorname(), readfile("dir/cfg.txt"), isfolder("dir"))\n'
         )
-        res = run_cli(["-", "--executor", "--no-summary"], stdin_bytes=exec_script, luau_bin=self.luau_bin)
+        # Executor mode is enabled by default (no --executor needed)
+        res = run_cli(["-", "--no-summary"], stdin_bytes=exec_script, luau_bin=self.luau_bin)
         self.assertEqual(res.returncode, 0)
         stdout = res.stdout.decode("utf-8")
         self.assertIn('writefile("dir/cfg.txt", "abc")', stdout)
         self.assertIn("screenGui.Parent = gethui()", stdout)
         self.assertIn('print("Wave", "Wave", "abc", true)', stdout)
 
+        # Explicit --executor flag continues to work
+        res_explicit = run_cli(
+            ["-", "--executor", "--raw", "--no-summary"],
+            stdin_bytes=b"print(getexecutorname())\n",
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(res_explicit.returncode, 0)
+        self.assertEqual(res_explicit.stdout.decode("utf-8"), "Wave\n")
+
         custom = run_cli(
-            ["-", "--executor", "--executor-name", "Synapse X", "--raw", "--no-summary"],
+            ["-", "--executor-name", "Synapse X", "--raw", "--no-summary"],
             stdin_bytes=b"print(identifyexecutor())\n",
             luau_bin=self.luau_bin,
         )

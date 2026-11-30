@@ -690,7 +690,7 @@ local function runTarget(opts: RunOptions): RunResult
 	end
 	base._G = base
 
-	if opts.executor then
+	if opts.executor ~= false then
 		local renv: { [string]: any } = table.clone(base)
 		renv._G = renv
 		allowedEnvs[renv] = true
