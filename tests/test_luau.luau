@@ -1,0 +1,477 @@
+--!strict
+--!nolint DeprecatedApi
+-- tests/test_luau.luau: unit & integration tests for json, mock, defaults, sandbox, and run_target.
+
+local json = require("../json")
+local mock = require("../mock")
+local defaults = require("../defaults")
+local sandbox = require("../sandbox")
+local runTarget = require("../run_target")
+
+local passed = 0
+
+local function check(cond: boolean, msg: string)
+	if not cond then
+		error("ASSERTION FAILED: " .. msg, 2)
+	end
+	passed += 1
+end
+
+local function checkNear(a: number, b: number, eps: number?, msg: string?)
+	local tol = eps or 1e-4
+	if math.abs(a - b) > tol or a ~= a then
+		error(`ASSERTION FAILED ({msg or "near"}): expected {b}, got {a}`, 2)
+	end
+	passed += 1
+end
+
+-- ============================================================================
+-- 1. JSON tests
+-- ============================================================================
+do
+	check(json.encode(nil) == "null", "json encode nil")
+	check(json.encode(true) == "true", "json encode true")
+	check(json.encode(false) == "false", "json encode false")
+	check(json.encode(42) == "42", "json encode int")
+	check(json.encode(-0) == "0", "json encode negative zero")
+	check(json.encode({ 10, 20, 30 }) == "[10,20,30]", "json encode array")
+	check(json.encode({}) == "[]", "json encode empty table as array")
+
+	local round = json.decode('{"a":1,"b":[true,false,null],"s":"hi\\n\\t\\"\\\\\\u0041\\uD83D\\uDE00"}') :: { [string]: any }
+	check(round.a == 1, "json decode number")
+	check(round.b[1] == true and round.b[2] == false and round.b[3] == nil, "json decode array bool/null")
+	check(round.s == "hi\n\t\"\\A😀", "json decode escapes and UTF-16 surrogate pair")
+
+	local smallSparse: { [number]: string } = {}
+	smallSparse[1] = "a"
+	smallSparse[3] = "c"
+	check(json.encode(smallSparse) == '["a",null,"c"]', "small sparse array null-padded")
+
+	local largeSparse: { [number]: string } = {}
+	largeSparse[1] = "a"
+	largeSparse[100] = "c"
+	check(string.sub(json.encode(largeSparse), 1, 1) == "{", "large sparse table encoded as object")
+
+	local badInputs = {
+		"",
+		"   ",
+		"{",
+		"[1,]",
+		'{"a":1,}',
+		"01",
+		"-01",
+		"1.",
+		"1e",
+		"1e+",
+		'"unterminated',
+		'"bad\\q"',
+		'"\\uD800"',
+		'"\\uDC00"',
+		"true trailing",
+	}
+	for _, bad in badInputs do
+		local ok = pcall(json.decode, bad)
+		check(not ok, `json.decode rejects invalid input: {bad}`)
+	end
+
+	local cyc: { any } = {}
+	cyc[1] = cyc
+	local okCyc = pcall(json.encode, cyc)
+	check(not okCyc, "json.encode rejects cyclic tables")
+
+	check(json.encode(0 / 0) == "null", "json.encode encodes NaN as null")
+	check(json.encode(math.huge) == "null", "json.encode encodes Inf as null")
+end
+
+-- ============================================================================
+-- 2. Mock DataType tests
+-- ============================================================================
+do
+	-- Vector3
+	local v1 = mock.Vector3.new(3, 4, 0)
+	local v2 = mock.Vector3.new(1, 2, 2)
+	check(mock.isType(v1, "Vector3"), "Vector3 isType")
+	checkNear(v1.Magnitude, 5, 1e-6, "Vector3.Magnitude")
+	checkNear(v1.Unit.X, 0.6, 1e-6, "Vector3.Unit.X")
+	checkNear(v1:Dot(v2), 11, 1e-6, "Vector3:Dot")
+	local cr = mock.Vector3.xAxis:Cross(mock.Vector3.yAxis)
+	checkNear(cr.Z, 1, 1e-6, "Vector3:Cross")
+	check((v1 + v2).X == 4 and (v1 * 2).Y == 8 and (-v1).X == -3, "Vector3 arithmetic")
+	check(getmetatable(v1 :: any) == "The metatable is locked", "Vector3 metatable locked")
+
+	-- Vector2 & int16 variants
+	local v2a = mock.Vector2.new(3, 4)
+	checkNear(v2a.Magnitude, 5, 1e-6, "Vector2.Magnitude")
+	checkNear(mock.Vector2.new(2, 0):Cross(mock.Vector2.new(0, 3)), 6, 1e-6, "Vector2:Cross")
+	local i16 = mock.Vector3int16.new(1.8, -2.7, 99999)
+	check(i16.X == 2 and i16.Y == -3 and i16.Z == 32767, "Vector3int16 rounding & clamp")
+
+	-- CFrame
+	local cf = mock.CFrame.new(10, 20, 30) * mock.CFrame.Angles(0, math.pi / 2, 0)
+	check(mock.isType(cf, "CFrame"), "CFrame isType")
+	checkNear(cf.Position.X, 10, 1e-6, "CFrame.Position.X")
+	local localPt = mock.Vector3.new(0, 0, -5)
+	local worldPt = cf * localPt
+	checkNear(worldPt.X, 5, 1e-4, "CFrame * Vector3 X")
+	checkNear(worldPt.Z, 30, 1e-4, "CFrame * Vector3 Z")
+	local inv = cf:Inverse() * cf
+	checkNear(inv.Position.Magnitude, 0, 1e-4, "CFrame:Inverse")
+	local la = mock.CFrame.lookAt(mock.Vector3.new(0, 0, 0), mock.Vector3.new(0, 0, -10))
+	checkNear(la.LookVector.Z, -1, 1e-4, "CFrame.lookAt LookVector")
+
+	-- Color3 & BrickColor
+	local c = mock.Color3.fromRGB(255, 0, 128)
+	checkNear(c.R, 1, 1e-6, "Color3.fromRGB R")
+	checkNear(c.G, 0, 1e-6, "Color3.fromRGB G")
+	local cHex = mock.Color3.fromHex("#ff8000")
+	check(cHex:ToHex() == "ff8000", "Color3 hex roundtrip")
+	local h, s, v = mock.Color3.fromRGB(255, 0, 0):ToHSV()
+	local back = mock.Color3.fromHSV(h, s, v)
+	checkNear(back.R, 1, 1e-4, "Color3 HSV roundtrip")
+	local bc = mock.BrickColor.new("Bright red")
+	check(bc.Number == 21 and bc.Name == "Bright red", "BrickColor lookup")
+
+	-- UDim, UDim2, Ray, Rect, Sequences, Random, DateTime
+	local u2 = mock.UDim2.fromScale(0.5, 0.25) + mock.UDim2.fromOffset(10, -4)
+	checkNear(u2.X.Scale, 0.5, 1e-6, "UDim2 X.Scale")
+	check(u2.X.Offset == 10 and u2.Y.Offset == -4, "UDim2 offsets")
+	local ray = mock.Ray.new(mock.Vector3.zero, mock.Vector3.new(0, 10, 0))
+	checkNear(ray:Distance(mock.Vector3.new(3, 5, 0)), 3, 1e-5, "Ray:Distance")
+	local r1 = mock.Random.new(42)
+	local r2 = mock.Random.new(42)
+	check(r1:NextInteger(1, 1000) == r2:NextInteger(1, 1000), "Random deterministic seed")
+	check(r1:NextNumber() == r2:NextNumber(), "Random deterministic NextNumber")
+	local dt = mock.DateTime.fromIsoDate("2026-11-30T12:34:56Z")
+	check(dt ~= nil and dt:ToIsoDate() == "2026-11-30T12:34:56Z", "DateTime ISO roundtrip")
+	local rp = mock.RaycastParams.new()
+	rp.FilterType = "Exclude"
+	check(rp.FilterType == "Exclude", "RaycastParams mutable field")
+
+	-- Extended DataTypes coverage
+	local cfA = mock.CFrame.fromEulerAnglesYXZ(0.2, 0.4, -0.1) + mock.Vector3.new(1, 2, 3)
+	local cfB = mock.CFrame.fromAxisAngle(mock.Vector3.yAxis, math.pi / 4)
+	local cfLerp = cfA:Lerp(cfB, 0.5)
+	check(mock.isType(cfLerp, "CFrame"), "CFrame:Lerp")
+	local rx, ry, rz = cfA:ToEulerAnglesYXZ()
+	checkNear(rx, 0.2, 1e-3, "ToEulerAnglesYXZ rx")
+	checkNear(ry, 0.4, 1e-3, "ToEulerAnglesYXZ ry")
+	checkNear(rz, -0.1, 1e-3, "ToEulerAnglesYXZ rz")
+	checkNear(cfA:PointToObjectSpace(cfA:PointToWorldSpace(mock.Vector3.new(3, 4, 5))).X, 3, 1e-4, "PointToWorld/ObjectSpace")
+	checkNear(cfA:VectorToObjectSpace(cfA:VectorToWorldSpace(mock.Vector3.new(1, -2, 3))).Z, 3, 1e-4, "VectorToWorld/ObjectSpace")
+	local _, _, _, r00 = cfA:GetComponents()
+	check(type(r00) == "number", "CFrame:GetComponents")
+
+	local rct = mock.Rect.new(1, 2, 11, 22)
+	check(rct.Width == 10 and rct.Height == 20, "Rect Width/Height")
+	local nr = mock.NumberRange.new(2, 8)
+	check(nr.Min == 2 and nr.Max == 8, "NumberRange")
+	local ns = mock.NumberSequence.new(0.2, 0.8)
+	check(#ns.Keypoints == 2 and ns.Keypoints[2].Value == 0.8, "NumberSequence")
+	local cs = mock.ColorSequence.new(mock.Color3.new(1, 0, 0), mock.Color3.new(0, 0, 1))
+	check(#cs.Keypoints == 2 and cs.Keypoints[1].Value.R == 1, "ColorSequence")
+	local reg = mock.Region3.new(mock.Vector3.new(1, 1, 1), mock.Vector3.new(5, 5, 5)):ExpandToGrid(4)
+	checkNear(reg.Size.X, 8, 1e-4, "Region3:ExpandToGrid")
+	local regI = mock.Region3int16.new(mock.Vector3int16.new(0, 0, 0), mock.Vector3int16.new(1, 2, 3))
+	check(regI.Max.Z == 3, "Region3int16")
+	local ti = mock.TweenInfo.new(2, nil, nil, 1, true, 0.5)
+	check(ti.Time == 2 and ti.Reverses == true and ti.DelayTime == 0.5, "TweenInfo")
+	local pp = mock.PhysicalProperties.new(0.8, 0.4, 0.6)
+	checkNear(pp.Density, 0.8, 1e-6, "PhysicalProperties")
+	local ax = mock.Axes.new()
+	local fc = mock.Faces.new()
+	check(mock.isType(ax, "Axes") and mock.isType(fc, "Faces"), "Axes/Faces")
+	local ov = mock.OverlapParams.new()
+	ov.MaxParts = 12
+	check(ov.MaxParts == 12, "OverlapParams")
+	local dtUni = mock.DateTime.fromUniversalTime(2026, 11, 30, 5, 6, 7, 0)
+	check(dtUni:ToIsoDate() == "2026-11-30T05:06:07Z", "DateTime.fromUniversalTime")
+	check(mock.BrickColor.Red().Name == "Bright red" and mock.BrickColor.palette(0) ~= nil, "BrickColor helpers")
+end
+
+-- ============================================================================
+-- 3. Defaults tests
+-- ============================================================================
+do
+	check(defaults.isA("Part", "BasePart"), "Part isA BasePart")
+	check(defaults.isA("Part", "PVInstance"), "Part isA PVInstance")
+	check(defaults.isA("Part", "Instance"), "Part isA Instance")
+	check(not defaults.isA("Part", "GuiObject"), "Part is not GuiObject")
+	check(defaults.isA("TextButton", "GuiObject"), "TextButton isA GuiObject")
+	check(defaults.getSuperclass("Part") == "FormFactorPart", "Part superclass")
+	check(defaults.getSuperclass("FormFactorPart") == "BasePart", "FormFactorPart superclass")
+end
+
+-- ============================================================================
+-- 4. Sandbox Instance / Enum / Signal / Service / Accounting tests
+-- ============================================================================
+do
+	local streamed: { sandbox.LogEvent } = {}
+	local sb = sandbox.create({
+		budget = 50000,
+		maxInstances = 50,
+		trackUnknown = true,
+		onEvent = function(e: sandbox.LogEvent)
+			table.insert(streamed, e)
+		end,
+	})
+	sb.beginExecution()
+
+	local players = sb.game:GetService("Players")
+	check(players.LocalPlayer ~= nil, "Players.LocalPlayer exists")
+	check(players.LocalPlayer.UserId == 1, "LocalPlayer UserId")
+	check(players.LocalPlayer:FindFirstChild("PlayerGui") ~= nil, "LocalPlayer.PlayerGui exists")
+	check(#players:GetPlayers() == 1, "Players:GetPlayers()")
+
+	local part = sb.Instance.new("Part")
+	part.Name = "MyPart"
+	part.Size = sb.Vector3.new(4, 2, 6)
+	part.Position = sb.Vector3.new(10, 5, 0)
+	checkNear(part.CFrame.Position.X, 10, 1e-5, "Position->CFrame sync")
+	part.CFrame = sb.CFrame.new(1, 2, 3)
+	checkNear(part.Position.Y, 2, 1e-5, "CFrame->Position sync")
+	part.Color = sb.Color3.fromRGB(196, 40, 28)
+	check(part.BrickColor.Name == "Bright red", "Color->BrickColor sync")
+
+	local childAddedCount = 0
+	local conn = sb.workspace.ChildAdded:Connect(function(ch: any)
+		if ch == part then
+			childAddedCount += 1
+		end
+	end)
+	part.Parent = sb.workspace
+	check(childAddedCount == 1, "Workspace.ChildAdded fired")
+	conn:Disconnect()
+	check(not conn.Connected, "Connection disconnected")
+
+	part:SetAttribute("Health", 75)
+	check(part:GetAttribute("Health") == 75, "Attributes")
+	local cs = sb.game:GetService("CollectionService")
+	cs:AddTag(part, "Enemy")
+	check(part:HasTag("Enemy") and #cs:GetTagged("Enemy") == 1, "Tags & CollectionService")
+
+	local clone = part:Clone()
+	check(clone ~= nil and clone ~= part and clone.Parent == nil, "Clone detached")
+	check(clone:GetAttribute("Health") == 75 and clone:HasTag("Enemy"), "Clone copies attributes & tags")
+
+	local val = sb.Instance.new("IntValue")
+	local changedSeen: { any } = {}
+	val.Changed:Connect(function(nv: any)
+		table.insert(changedSeen, nv)
+	end)
+	val.Value = 99
+	check(#changedSeen == 1 and changedSeen[1] == 99, "ValueBase.Changed fires with new value")
+
+	local http = sb.game:GetService("HttpService")
+	local encoded = http:JSONEncode({ hello = "world" })
+	local decoded = http:JSONDecode(encoded)
+	check(decoded.hello == "world", "HttpService JSON roundtrip")
+	check(http:UrlEncode("a b+c") == "a%20b%2Bc", "HttpService UrlEncode")
+
+	local ts = sb.game:GetService("TweenService")
+	local tw = ts:Create(part, sb.TweenInfo.new(0.5), { Position = sb.Vector3.new(20, 30, 40) })
+	local completed = false
+	tw.Completed:Once(function()
+		completed = true
+	end)
+	tw:Play()
+	check(completed and math.abs(part.Position.X - 20) < 1e-5 and math.abs(part.CFrame.Position.X - 20) < 1e-5, "Tween:Play updates target & CFrame")
+
+	local _missing = part.SomeUnknownProp
+	check(sb.log.unknown["Part.SomeUnknownProp"] == 1, "Unknown property tracked")
+	check(_missing == nil, "Unknown property reads as nil")
+
+	check(sb.typeof_fn(part) == "Instance", "sandbox typeof Instance")
+	check(sb.typeof_fn(sb.Vector3.zero) == "Vector3", "sandbox typeof Vector3")
+	check(sb.typeof_fn(sb.CFrame.identity) == "CFrame", "sandbox typeof CFrame")
+	local caps = sb.SecurityCapabilities.new()
+	check(sb.typeof_fn(caps) == "SecurityCapabilities", "SecurityCapabilities typeof")
+	check(caps.LocalUser == false and not caps:Contains(), "SecurityCapabilities methods/flags")
+	check(sb.SecurityCapabilities.fromCurrent().Plugin == false, "SecurityCapabilities.fromCurrent")
+	check(sb.Enum.PartType.Ball.Value == 0, "Enum lookup")
+	check(sb.Enum.Material.Plastic.EnumType == sb.Enum.Material, "EnumType identity")
+
+	-- Check internal Players sub-objects didn't inflate user instance count
+	-- User created: part (1), clone (2), val (3), tw (4) -> 4 instances
+	check(sb.log.instancesCreated == 4, `Expected 4 user instances, got {sb.log.instancesCreated}`)
+	check(#streamed == #sb.log.events, "onEvent streamed all logged events")
+
+	-- Hierarchy, WaitForChild, Archivable, Bindable, Humanoid, Sound, Lighting, Destroy
+	local folder = sb.Instance.new("Folder")
+	folder.Name = "RootFolder"
+	folder.Parent = sb.workspace
+	local sub = sb.Instance.new("Model", folder)
+	sub.Name = "SubModel"
+	local leaf = sb.Instance.new("Part", sub)
+	leaf.Name = "LeafPart"
+	check(folder:FindFirstChild("LeafPart", true) == leaf, "FindFirstChild recursive")
+	check(sub:FindFirstChildWhichIsA("BasePart") == leaf, "FindFirstChildWhichIsA")
+	check(leaf:FindFirstAncestor("RootFolder") == folder, "FindFirstAncestor")
+	check(leaf:IsDescendantOf(sb.workspace) and sb.workspace:IsAncestorOf(leaf), "IsDescendantOf/IsAncestorOf")
+	check(#folder:GetDescendants() == 2, "GetDescendants")
+	check(leaf:GetFullName() == "Workspace.RootFolder.SubModel.LeafPart", "GetFullName")
+	check(sb.workspace.RootFolder.SubModel.LeafPart == leaf, "Child-by-name indexing")
+	check(sb.game.Players == players, "game.Players auto-service lookup")
+	check(folder:WaitForChild("SubModel") == sub, "WaitForChild existing")
+	check(folder:WaitForChild("Missing", 0.1) == nil, "WaitForChild with timeout returns nil")
+	local ph = folder:WaitForChild("GeneratedChild")
+	check(ph ~= nil and ph.Name == "GeneratedChild", "WaitForChild placeholder")
+
+	local nonArch = sb.Instance.new("Part", folder)
+	nonArch.Archivable = false
+	local fClone = folder:Clone()
+	check(fClone ~= nil and #fClone:GetChildren() == 1, "Clone skips Archivable=false child")
+
+	local be = sb.Instance.new("BindableEvent")
+	local beGot = 0
+	be.Event:Connect(function(v: number) beGot = v end)
+	be:Fire(42)
+	check(beGot == 42, "BindableEvent")
+
+	local bf = sb.Instance.new("BindableFunction")
+	bf.OnInvoke = function(x: number) return x * 3 end
+	check(bf:Invoke(7) == 21, "BindableFunction")
+
+	local hum = sb.Instance.new("Humanoid")
+	local died = false
+	hum.Died:Connect(function() died = true end)
+	hum:TakeDamage(150)
+	check(hum.Health == 0 and died, "Humanoid TakeDamage/Died")
+
+	local snd = sb.Instance.new("Sound")
+	snd:Play()
+	check(snd.Playing and snd.IsPlaying, "Sound:Play")
+	snd:Stop()
+	check(not snd.Playing and not snd.IsPlaying, "Sound:Stop")
+
+	local lit = sb.game:GetService("Lighting")
+	lit.ClockTime = 6.5
+	check(lit.TimeOfDay == "06:30:00", "Lighting ClockTime->TimeOfDay sync")
+
+	local destroyedFired = false
+	folder.Destroying:Connect(function() destroyedFired = true end)
+	folder:Destroy()
+	check(destroyedFired and folder.Parent == nil and #folder:GetChildren() == 0, "Destroy clears hierarchy & fires Destroying")
+
+	sb.endExecution()
+
+	-- Concurrent sandbox isolation test (sb1 budget failure must not affect sb2)
+	local sb1 = sandbox.create({ budget = 100 })
+	local sb2 = sandbox.create({ budget = 50000 })
+	sb1.beginExecution()
+	sb2.beginExecution()
+	local okFail = pcall(function()
+		local _ = sb1.Instance.new("Part")
+	end)
+	check(not okFail, "sb1 fails on tiny budget")
+	local p2 = sb2.Instance.new("Part")
+	p2.Position = sb2.Vector3.new(1, 2, 3)
+	check(p2.Position.Y == 2, "sb2 unaffected by sb1 failure")
+
+	-- Budget limit test
+	local smallBudgetSb = sandbox.create({ budget = 100 })
+	smallBudgetSb.beginExecution()
+	local okBudget, errBudget = pcall(function()
+		local _ = smallBudgetSb.Instance.new("Part")
+	end)
+	check(not okBudget and string.find(tostring(errBudget), "instruction budget exceeded") ~= nil, "budget exceeded error")
+
+	-- Max instances limit test
+	local smallInstSb = sandbox.create({ maxInstances = 1 })
+	smallInstSb.beginExecution()
+	local _a = smallInstSb.Instance.new("Part")
+	local okMax, errMax = pcall(function()
+		local _b = smallInstSb.Instance.new("Part")
+	end)
+	check(not okMax and string.find(tostring(errMax), "instance limit exceeded") ~= nil, "instance limit exceeded error")
+end
+
+-- ============================================================================
+-- 5. run_target.luau tests (Luau features, tasks, ModuleScripts, sandbox isolation)
+-- ============================================================================
+do
+	local r1 = runTarget({
+		source = [=[
+			-- Typed Luau, interpolation, generalized iteration, bit32, buffer, task, ModuleScript
+			type Pair = { a: number, b: number }
+			local function add(p: Pair): number
+				return p.a + p.b
+			end
+			local sum = 0
+			for _, v in { 1, 2, 3 } do
+				sum += v
+			end
+			assert(sum == 6 and add({ a = 2, b = 5 }) == 7)
+			assert(bit32.band(0xF0, 0x3C) == 0x30)
+			local buf = buffer.create(4)
+			buffer.writeu32(buf, 0, 0x12345678)
+			assert(buffer.readu32(buf, 0) == 0x12345678)
+			assert(typeof(Vector3.new(1, 2, 3)) == "Vector3")
+			assert(typeof(CFrame.new()) == "CFrame")
+
+			-- ModuleScript require + caching + script global
+			local mod = Instance.new("ModuleScript")
+			mod.Name = "MyMod"
+			mod.Source = [[
+				local count = 0
+				assert(script.Name == "MyMod")
+				return { inc = function() count += 1; return count end }
+			]]
+			local m1 = require(mod)
+			local m2 = require(mod)
+			assert(m1 == m2 and m1.inc() == 1 and m2.inc() == 2)
+
+			local modFalse = Instance.new("ModuleScript")
+			modFalse.Source = "return false"
+			assert(require(modFalse) == false and require(modFalse) == false)
+
+			-- Task scheduling & wait draining
+			local seq = {}
+			task.delay(0.2, function() table.insert(seq, "delay2") end)
+			task.delay(0.1, function() table.insert(seq, "delay1") end)
+			task.defer(function() table.insert(seq, "defer") end)
+			local cancelled = false
+			local cthread = task.delay(0.05, function() cancelled = true end)
+			task.cancel(cthread)
+			task.wait(0.25)
+			assert(not cancelled, "cancelled task should not run")
+			assert(table.concat(seq, ",") == "defer,delay1,delay2", "got " .. table.concat(seq, ","))
+
+			print(`done:{sum}`)
+		]=],
+	})
+	check(r1.ok and r1.runtimeError == nil and r1.loadError == nil, `runTarget Luau features failed: {tostring(r1.runtimeError)}`)
+	check(#r1.rawPrints == 1 and r1.rawPrints[1] == "done:6", "runTarget rawPrints")
+
+	-- Sandbox escape prevention
+	local r2 = runTarget({
+		source = [[
+			assert(io == nil and package == nil and os.execute == nil)
+			assert(getfenv(0) == _G and getfenv(1) == _G and getfenv(99) == _G)
+			assert(getfenv(pcall) == _G and getfenv(debug.info) == _G)
+			local ok1 = pcall(setfenv, 0, {})
+			local ok2 = pcall(setfenv, pcall, {})
+			local ok3 = pcall(setfenv, require, {})
+			assert(not ok1 and not ok2 and not ok3)
+			local fn, err = loadstring("return 40 + 2")
+			assert(fn ~= nil and err == nil)
+			assert(fn() == 42)
+			print("isolated")
+		]],
+	})
+	check(r2.ok and r2.rawPrints[1] == "isolated", `runTarget isolation failed: {tostring(r2.runtimeError)}`)
+
+	-- Compile/load error reporting
+	local r3 = runTarget({
+		source = "local x =",
+		name = "bad.luau",
+	})
+	check(not r3.ok and r3.loadError ~= nil, "runTarget reports loadError")
+
+	-- Runtime error reporting
+	local r4 = runTarget({
+		source = 'error("boom")',
+	})
+	check(not r4.ok and r4.runtimeError ~= nil and string.find(r4.runtimeError :: string, "boom") ~= nil, "runTarget reports runtimeError")
+end
+
+print(`ALL LUAU TESTS PASSED ({passed} checks)`)

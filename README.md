@@ -1,1 +1,139 @@
-# env-log-
+# envlog
+
+Runs a Luau/Roblox script natively in the Luau VM against a *real* (non-symbolic)
+Roblox API mock and reconstructs what it did as readable pseudo-source: object
+creation, property writes, service lookups, method calls, and `print`/`warn`
+calls, all in the order they occurred.
+
+This differs from a "ghost object" tracer (which turns unknown calls into
+named placeholders so VM-obfuscated bytecode can be read back as source). Here,
+Roblox datatypes (`Vector3`, `CFrame`, `Color3`, `UDim2`, ...) have real computed
+values and equality, common `Instance` classes have inheritance chains and real
+default properties, signals fire real listeners, and unknown properties read as
+`nil` instead of crashing or fabricating placeholders.
+
+## Requirements
+
+- Python 3.10+
+- A `luau` CLI binary on `PATH` (or set `LUAU_EXECUTABLE=/path/to/luau`).
+
+## Usage
+
+```bash
+python3 envlog.py script.luau
+python3 envlog.py script.luau --budget 5e8 --timeout 60
+python3 envlog.py script.luau --json
+python3 envlog.py - --raw < snippet.luau
+```
+
+Override the Luau binary if needed:
+
+```bash
+LUAU_EXECUTABLE=/path/to/luau python3 envlog.py script.luau
+```
+
+### Options
+
+- `input`: Path to `.luau`/`.lua` script, or `-` to read from stdin
+- `--budget N`: Sandbox operation budget (default `2e8`)
+- `--timeout SEC`: Wall-clock timeout in seconds (default `60`)
+- `--max-instances N`: Maximum `Instance` allocations (default `200000`)
+- `-O, --opt {0,1,2}`: Luau compiler optimization level (default `1`)
+- `--json`: Emit structured JSON (`events`, `raw_prints`, `summary`, errors) to stdout
+- `--raw`: Emit only raw `print`/`warn` output to stdout
+- `--filter KINDS`: Comma-separated event kinds (`create,set,call,getservice,get,httpget,httppost,print,warn`)
+- `--log-reads`: Also log `Instance` property reads
+- `--log-unknown`: Include unknown `Instance` property accesses in `SUMMARY`
+- `--no-summary`: Suppress `SUMMARY` on stderr
+- `--strict-exit`: Exit with status `1` if the script throws a runtime error
+
+## Example
+
+Input:
+
+```luau
+local Players = game:GetService("Players")
+local p = Instance.new("Part")
+p.Size = Vector3.new(10, 1, 10)
+p.Parent = workspace
+print(p.Name, p.Size.X)
+```
+
+Output (`stdout`):
+
+```luau
+local players = game:GetService("Players")
+local part = Instance.new("Part")
+part.Size = Vector3.new(10, 1, 10)
+part.Parent = workspace
+print("Part", 10)
+```
+
+Summary (`stderr`):
+
+```text
+SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataModel=1	class:LocalScript=1	class:Part=1	class:Player=1	class:PlayerGui=1	class:PlayerScripts=1	class:Players=1	class:Workspace=1	service:Players=1
+```
+
+## What's real vs. what's a stub
+
+- **Luau language & stdlibs**: Executes natively in the Luau VM — supports type
+  annotations, string interpolation, generalized iteration, `if-then-else`
+  expressions, `+=` compound operators, `bit32`, `buffer`, `vector`, `utf8`,
+  and `task` (`wait`, `spawn`, `defer`, `delay`, `cancel`, `synchronize`/`desynchronize`).
+- **DataTypes (`mock.luau`)**: 26 types (`Vector3`, `Vector2`, `Vector3int16`,
+  `Vector2int16`, `CFrame`, `Color3`, `BrickColor`, `UDim`, `UDim2`, `Ray`,
+  `Rect`, `NumberRange`, `NumberSequence`, `NumberSequenceKeypoint`,
+  `ColorSequence`, `ColorSequenceKeypoint`, `Region3`, `Region3int16`,
+  `TweenInfo`, `PhysicalProperties`, `Axes`, `Faces`, `Random`, `RaycastParams`,
+  `OverlapParams`, `DateTime`) with real math, `typeof()`, locked metatables,
+  and constructor formatting.
+- **Class hierarchy & defaults (`defaults.luau`)**: 146 class inheritance links
+  and default properties for 62 common classes (`BasePart`, `Part`, `Model`,
+  `Humanoid`, `Sound`, `GuiObject`, `TextLabel`, `ValueBase`, `ModuleScript`, ...).
+- **Runtime & Services (`sandbox.luau`)**: Locked `Enum`/`EnumType`/`EnumItem`
+  across 24 categories; `RBXScriptSignal` (`Connect`, `Once`, `Wait`, `Disconnect`)
+  firing `ChildAdded`/`Removed`, `DescendantAdded`/`Removing`, `AncestryChanged`,
+  `Changed`, `GetPropertyChangedSignal`, `AttributeChanged`, `Destroying`,
+  `BindableEvent`/`BindableFunction`; `Clone`, `Destroy`, `WaitForChild`,
+  `FindFirstChild*`, `FindFirstAncestor*`, tags & attributes, property sync
+  (`Position`/`CFrame`, `Color`/`BrickColor`, `ClockTime`/`TimeOfDay`, `Playing`/`IsPlaying`);
+  `Players`, `Lighting`, `RunService`, `HttpService`, `TweenService`,
+  `CollectionService`, `Debris`, `UserInputService`, `ContextActionService`,
+  `ReflectionService`; `ModuleScript` execution/caching via `require()`.
+- **Unknown APIs**: Unknown properties read as `nil` (optionally tracked with
+  `--log-unknown` or `--json`) so scripts degrade gracefully without crashing
+  or receiving fabricated values.
+
+## Files
+
+- `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
+- `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
+- `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
+- `mock.luau` — Roblox DataType math, locked proxies, and pseudo-source formatters
+- `defaults.luau` — Roblox class hierarchy (`SUPERCLASS`) and default property builders
+- `json.luau` — Strict JSON encoder/decoder for `HttpService` and IPC
+- `tests/test_luau.luau` — Luau unit & integration test suite
+- `tests/test_cli.py` — End-to-end CLI test suite
+
+## Safety
+
+Target scripts execute in a strictly whitelisted Luau environment inside an
+isolated coroutine with `getfenv`/`setfenv` stack-walk guards and no access to
+host filesystem, network, OS execution, or `debug` memory inspection (`io`,
+`package`, `os.execute`, etc. are omitted). Execution is bounded by an operation
+budget (`--budget`), `Instance` allocation limit (`--max-instances`), and a
+wall-clock timeout (`--timeout`).
+
+## Testing
+
+```bash
+# Type-check all Luau modules in strict mode
+luau-analyze --mode=strict json.luau mock.luau defaults.luau sandbox.luau run_target.luau tests/test_luau.luau
+
+# Run Luau unit tests directly
+luau tests/test_luau.luau
+
+# Run full CLI + Luau test suite
+python3 -m unittest discover -s tests -v
+```
