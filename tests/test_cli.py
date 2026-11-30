@@ -222,6 +222,20 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertNotIn("sandbox.luau", out)
         self.assertTrue(out.rstrip().endswith("true"))
 
+    def test_roblox_fidelity_guards_and_enums(self) -> None:
+        snippet = (
+            b'assert(getmetatable("").__index == string)\n'
+            b'assert(RaycastParams.new().FilterType == Enum.RaycastFilterType.Exclude)\n'
+            b'assert(game.PlaceId > 0 and game:IsLoaded())\n'
+            b'assert(not pcall(function() return Instance.new("NotAClass") end))\n'
+            b'assert(not pcall(function() return game:GetService("NotAService") end))\n'
+            b'assert(game:FindService("NotAService") == nil)\n'
+            b'print(Enum.Font.GothamMedium.Value, #Enum:GetEnums())\n'
+        )
+        res = run_cli(["-", "--raw", "--no-summary"], stdin_bytes=snippet, luau_bin=self.luau_bin)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout.decode("utf-8"), "18\t664\n")
+
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
         self.assertEqual(run_cli(["-", "--timeout", "-1"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)

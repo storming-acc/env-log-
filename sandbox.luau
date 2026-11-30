@@ -3,6 +3,7 @@
 
 local mockMod = require("./mock")
 local DEFAULTS = require("./defaults")
+local enumsMod = require("./enums")
 local json = require("./json")
 
 local sandbox = {}
@@ -20,98 +21,77 @@ export type LogEvent = {
 	text: string,
 }
 
-local ENUM_VALUES: { [string]: { [string]: number } } = {
-	PartType = { Ball = 0, Block = 1, Cylinder = 2, Wedge = 3, CornerWedge = 4 },
-	Material = {
-		Plastic = 256, Wood = 512, Slate = 800, Concrete = 816, CorrodedMetal = 1040,
-		DiamondPlate = 1056, Foil = 1072, Grass = 1280, Ice = 1536, Marble = 784,
-		Granite = 832, Brick = 848, Pebble = 864, Sand = 1296, Fabric = 1312,
-		SmoothPlastic = 272, Metal = 1088, WoodPlanks = 528, Cobblestone = 880,
-		Neon = 288, Glass = 1568, ForceField = 1584, Air = 1792, Water = 2048,
-	},
-	SurfaceType = {
-		Smooth = 0, Glue = 1, Weld = 2, Studs = 3, Inlet = 4, Universal = 5,
-		Hinge = 6, Motor = 7, SteppingMotor = 8, SmoothNoOutlines = 10,
-	},
-	EasingStyle = {
-		Linear = 0, Sine = 1, Back = 2, Quad = 3, Quart = 4, Quint = 5,
-		Bounce = 6, Elastic = 7, Exponential = 8, Circular = 9, Cubic = 10,
-	},
-	EasingDirection = { In = 0, Out = 1, InOut = 2 },
-	PlaybackState = { Begin = 0, Delayed = 1, Playing = 2, Paused = 3, Completed = 4, Cancelled = 5 },
-	NormalId = { Right = 0, Top = 1, Back = 2, Left = 3, Bottom = 4, Front = 5 },
-	Axis = { X = 0, Y = 1, Z = 2 },
-	RotationOrder = { XYZ = 0, XZY = 1, YZX = 2, YXZ = 3, ZXY = 4, ZYX = 5 },
-	RaycastFilterType = { Exclude = 0, Include = 1, Whitelist = 1, Blacklist = 0 },
-	SortOrder = { Name = 0, Custom = 1, LayoutOrder = 2 },
-	FillDirection = { Horizontal = 0, Vertical = 1 },
-	ZIndexBehavior = { Global = 0, Sibling = 1 },
-	TextXAlignment = { Left = 0, Right = 1, Center = 2 },
-	TextYAlignment = { Top = 0, Center = 1, Bottom = 2 },
-	ScaleType = { Stretch = 0, Slice = 1, Tile = 2, Fit = 3, Crop = 4 },
-	Font = {
-		Legacy = 0, Arial = 1, ArialBold = 2, SourceSans = 3, SourceSansBold = 4,
-		SourceSansLight = 5, SourceSansItalic = 6, Bodoni = 7, Garamond = 8,
-		Cartoon = 9, Code = 10, Highway = 11, SciFi = 12, Arcade = 13, Fantasy = 14,
-		Antique = 15, SourceSansSemibold = 16, Gotham = 17, GothamSemibold = 18,
-		GothamBold = 19, GothamBlack = 20, GothamMedium = 18,
-	},
-	HumanoidRigType = { R6 = 0, R15 = 1 },
-	HumanoidDisplayDistanceType = { Viewer = 0, Subject = 1, None = 2 },
-	HumanoidStateType = {
-		FallingDown = 0, Ragdoll = 1, GettingUp = 2, Jumping = 3, Swimming = 4,
-		Freefall = 5, Flying = 6, Landed = 7, Running = 8, RunningNoPhysics = 10,
-		StrafingNoPhysics = 11, Climbing = 12, Seated = 13, PlatformStanding = 14,
-		Dead = 15, Physics = 16, None = 18,
-	},
-	CameraType = { Fixed = 0, Attach = 1, Watch = 2, Track = 3, Follow = 4, Custom = 5, Scriptable = 6, Orbital = 7 },
-	RollOffMode = { Inverse = 0, Linear = 1, LinearSquare = 2, InverseTapered = 3 },
-	UserInputType = {
-		MouseButton1 = 0, MouseButton2 = 1, MouseButton3 = 2, MouseWheel = 3,
-		MouseMovement = 4, Touch = 7, Keyboard = 8, Focus = 9, Gamepad1 = 12, None = 21,
-	},
-	KeyCode = {
-		Unknown = 0, Backspace = 8, Tab = 9, Return = 13, Escape = 27, Space = 32,
-		Zero = 48, One = 49, Two = 50, Three = 51, Four = 52, Five = 53, Six = 54, Seven = 55, Eight = 56, Nine = 57,
-		A = 97, B = 98, C = 99, D = 100, E = 101, F = 102, G = 103, H = 104, I = 105,
-		J = 106, K = 107, L = 108, M = 109, N = 110, O = 111, P = 112, Q = 113, R = 114,
-		S = 115, T = 116, U = 117, V = 118, W = 119, X = 120, Y = 121, Z = 122,
-		Up = 273, Down = 274, Right = 275, Left = 276,
-		RightShift = 303, LeftShift = 304, RightControl = 305, LeftControl = 306,
-		RightAlt = 307, LeftAlt = 308,
-	},
-}
+local ENUM_VALUES: { [string]: { [string]: number } } = enumsMod.VALUES
+local ENUM_ALIASES: { [string]: { [string]: string } } = enumsMod.ALIASES
 
 local KNOWN_SERVICES: { [string]: boolean } = {
-	Workspace = true,
-	Players = true,
+	AnalyticsService = true,
+	AssetService = true,
+	BadgeService = true,
+	CaptureService = true,
+	CatalogService = true,
+	Chat = true,
+	CollectionService = true,
+	ContentProvider = true,
+	ContextActionService = true,
+	CoreGui = true,
+	CorePackages = true,
+	CrossExperienceService = true,
+	DataStoreService = true,
+	Debris = true,
+	FriendService = true,
+	GamepassService = true,
+	GroupService = true,
+	GuiService = true,
+	HapticsService = true,
+	HttpService = true,
+	InsertService = true,
+	JointsService = true,
 	Lighting = true,
-	RunService = true,
-	ReplicatedStorage = true,
+	LocalizationService = true,
+	LogService = true,
+	MarketplaceService = true,
+	MemStorageService = true,
+	MessagingService = true,
+	PathfindingService = true,
+	PhysicsService = true,
+	Players = true,
+	PointsService = true,
+	PolicyService = true,
+	PremiumFeaturesService = true,
+	PrivacyPolicyService = true,
+	ProximityPromptService = true,
+	PurchaseService = true,
+	ReflectionService = true,
 	ReplicatedFirst = true,
+	ReplicatedStorage = true,
+	RunService = true,
+	ScriptContext = true,
+	ScriptService = true,
+	Selection = true,
+	ServerScriptService = true,
+	ServerStorage = true,
+	SessionLockingService = true,
+	SoundService = true,
+	StarterCharacterScripts = true,
 	StarterGui = true,
 	StarterPack = true,
 	StarterPlayer = true,
-	ServerScriptService = true,
-	ServerStorage = true,
-	SoundService = true,
+	StarterPlayerScripts = true,
+	Stats = true,
+	StudioService = true,
+	Teams = true,
+	TeleportService = true,
+	TestService = true,
+	TextChatService = true,
+	TextService = true,
 	TweenService = true,
 	UserInputService = true,
-	ContextActionService = true,
-	CollectionService = true,
-	Debris = true,
-	HttpService = true,
-	ReflectionService = true,
-	TextService = true,
-	GuiService = true,
-	MarketplaceService = true,
-	TeleportService = true,
-	PathfindingService = true,
-	PhysicsService = true,
-	ProximityPromptService = true,
-	CoreGui = true,
-	Teams = true,
-	ContentProvider = true,
+	VRService = true,
+	VirtualInputManager = true,
+	VirtualUser = true,
+	VoiceChatService = true,
+	Workspace = true,
 }
 
 local UNIVERSAL_SIGNALS: { [string]: boolean } = {
@@ -222,7 +202,10 @@ function sandbox.create(opts: SandboxOptions?)
 		log.unknown[key] = (log.unknown[key] or 0) + 1
 	end
 
-	local M = mockMod.create(charge)
+	local enumLookup: (string, string) -> any
+	local M = mockMod.create(charge, function(etype: string, eitem: string): any
+		return enumLookup(etype, eitem)
+	end)
 	local proxyTypes = M.proxyTypes
 	local instData: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
 	local signalData: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
@@ -412,38 +395,45 @@ function sandbox.create(opts: SandboxOptions?)
 	local enumTypeMt: { [string]: any }
 	local function getEnumItem(etype: string, eitem: string): any
 		charge(10)
+		local valMap = ENUM_VALUES[etype]
+		if not valMap then
+			return nil
+		end
+		local aliasMap = ENUM_ALIASES[etype]
+		local canonical = if aliasMap and aliasMap[eitem] then aliasMap[eitem] else eitem
+		if valMap[canonical] == nil then
+			return nil
+		end
 		local bucket = enumCache[etype]
 		if not bucket then
 			bucket = {}
 			enumCache[etype] = bucket
 		end
-		local it = bucket[eitem]
+		local it = bucket[canonical]
 		if not it then
 			local u = newproxy(true)
 			local mt = getmetatable(u) :: { [string]: any }
 			for mk, mv in enumItemMt do
 				mt[mk] = mv
 			end
-			local val = 0
-			local valMap = ENUM_VALUES[etype]
-			if valMap and valMap[eitem] ~= nil then
-				val = valMap[eitem]
-			end
 			local etObj = enumTypeCache[etype]
 			enumItemData[u] = {
-				Name = eitem,
-				Value = val,
+				Name = canonical,
+				Value = valMap[canonical],
 				EnumTypeName = etype,
 				EnumType = etObj,
 			}
 			proxyTypes[u] = "EnumItem"
-			bucket[eitem] = u
+			bucket[canonical] = u
 			it = u
 		end
 		return it
 	end
 
 	local function getEnumType(etype: string): any
+		if not ENUM_VALUES[etype] then
+			return nil
+		end
 		local et = enumTypeCache[etype]
 		if not et then
 			local u = newproxy(true)
@@ -455,7 +445,7 @@ function sandbox.create(opts: SandboxOptions?)
 			proxyTypes[u] = "Enum"
 			enumTypeCache[etype] = u
 			et = u
-			-- Pre-populate known items if in ENUM_VALUES so GetEnumItems() is useful
+			-- Pre-populate known items in ENUM_VALUES so GetEnumItems() is complete
 			local known = ENUM_VALUES[etype]
 			if known then
 				for itemName in known do
@@ -479,7 +469,11 @@ function sandbox.create(opts: SandboxOptions?)
 							table.insert(res, item)
 						end
 						table.sort(res, function(a, b)
-							return enumItemData[a].Value < enumItemData[b].Value
+							local da, db = enumItemData[a], enumItemData[b]
+							if da.Value ~= db.Value then
+								return da.Value < db.Value
+							end
+							return da.Name < db.Name
 						end)
 					end
 					return res
@@ -529,8 +523,10 @@ function sandbox.create(opts: SandboxOptions?)
 		enumRoot = enumRootProxy
 	end
 
-	local function enumLookup(etype: string, eitem: string): any
-		getEnumType(etype)
+	enumLookup = function(etype: string, eitem: string): any
+		if not getEnumType(etype) then
+			return nil
+		end
 		return getEnumItem(etype, eitem)
 	end
 
@@ -1530,6 +1526,9 @@ function sandbox.create(opts: SandboxOptions?)
 
 		__newindex = function(self: any, k: any, v: any)
 			charge(20)
+			if k == "ClassName" then
+				error("Unable to assign property ClassName. Property is read only", 0)
+			end
 			local d = instData[self]
 			if k == "Parent" then
 				setParentInternal(self, v, false)
@@ -1627,7 +1626,11 @@ function sandbox.create(opts: SandboxOptions?)
 
 	local InstanceCtor = {
 		new = function(className: string, parent: any?): any
-			local inst = newInstance(tostring(className), false)
+			local cls = tostring(className)
+			if not DEFAULTS.isCreatable(cls) then
+				error(`Unable to create an Instance of type "{cls}"`, 0)
+			end
+			local inst = newInstance(cls, false)
 			if parent ~= nil then
 				inst.Parent = parent
 			end
@@ -1645,8 +1648,16 @@ function sandbox.create(opts: SandboxOptions?)
 	labels[game] = "game"
 	instData[game].props.Name = "Game"
 	instData[game].methods = {
+		IsLoaded = function(): boolean
+			charge(5)
+			return true
+		end,
 		GetService = function(_self: any, name: string): any
-			return getService(tostring(name))
+			local nm = tostring(name)
+			if not KNOWN_SERVICES[nm] then
+				error(`'{nm}' is not a valid Service name`, 0)
+			end
+			return getService(nm)
 		end,
 		FindService = function(_self: any, name: string): any
 			local nm = tostring(name)
@@ -2298,6 +2309,12 @@ function sandbox.create(opts: SandboxOptions?)
 		Random = M.Random,
 		RaycastParams = M.RaycastParams,
 		OverlapParams = M.OverlapParams,
+		PathWaypoint = M.PathWaypoint,
+		FloatCurveKey = M.FloatCurveKey,
+		RotationCurveKey = M.RotationCurveKey,
+		CatalogSearchParams = M.CatalogSearchParams,
+		DockWidgetPluginGuiInfo = M.DockWidgetPluginGuiInfo,
+		SharedTable = M.SharedTable,
 		DateTime = M.DateTime,
 		print_fn = capturedPrint,
 		warn_fn = capturedWarn,

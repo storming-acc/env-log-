@@ -42,6 +42,9 @@ local rawPrint = print
 local hostEnv = rawGetfenv(1)
 
 local function cloneFrozen(tbl: any): any
+	if table.isfrozen(tbl) then
+		return tbl
+	end
 	local c = table.clone(tbl)
 	table.freeze(c)
 	return c
@@ -216,6 +219,7 @@ local function runTarget(opts: RunOptions): RunResult
 			or string.match(src, "[/\\]?sandbox%.luau$") ~= nil
 			or string.match(src, "[/\\]?mock%.luau$") ~= nil
 			or string.match(src, "[/\\]?defaults%.luau$") ~= nil
+			or string.match(src, "[/\\]?enums%.luau$") ~= nil
 			or string.match(src, "[/\\]?json%.luau$") ~= nil
 	end
 
@@ -586,6 +590,7 @@ local function runTarget(opts: RunOptions): RunResult
 		pairs = pairs,
 		next = next,
 		pcall = pcall,
+		ypcall = pcall,
 		xpcall = xpcall,
 		rawequal = rawequal,
 		rawget = rawget,
@@ -599,6 +604,13 @@ local function runTarget(opts: RunOptions): RunResult
 		unpack = table.unpack,
 		newproxy = newproxy,
 		gcinfo = gcinfo,
+		collectgarbage = function(opt: string?): any
+			env.charge(10)
+			if opt == nil or opt == "count" then
+				return gcinfo()
+			end
+			return 0
+		end,
 		_VERSION = "Luau",
 		loadstring = safeLoadstring,
 		require = safeRequire,
@@ -626,6 +638,7 @@ local function runTarget(opts: RunOptions): RunResult
 		Vector3int16 = env.Vector3int16,
 		Vector2int16 = env.Vector2int16,
 		CFrame = env.CFrame,
+		CoordinateFrame = env.CFrame,
 		Color3 = env.Color3,
 		UDim = env.UDim,
 		UDim2 = env.UDim2,
@@ -646,6 +659,12 @@ local function runTarget(opts: RunOptions): RunResult
 		Random = env.Random,
 		RaycastParams = env.RaycastParams,
 		OverlapParams = env.OverlapParams,
+		PathWaypoint = env.PathWaypoint,
+		FloatCurveKey = env.FloatCurveKey,
+		RotationCurveKey = env.RotationCurveKey,
+		CatalogSearchParams = env.CatalogSearchParams,
+		DockWidgetPluginGuiInfo = env.DockWidgetPluginGuiInfo,
+		SharedTable = env.SharedTable,
 		DateTime = env.DateTime,
 		SecurityCapabilities = env.SecurityCapabilities,
 		print = env.print_fn,

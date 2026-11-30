@@ -540,6 +540,68 @@ do
 		source = "return",
 	})
 	check(r6.ok and #r6.events == 0, "empty return logs no return event")
+
+	-- Roblox fidelity: class hierarchy, validation, enums/aliases, DataModel, frozen stdlib identity, new datatypes
+	local r7 = runTarget({
+		source = [[
+			-- Instance inheritance & Object root
+			local acc = Instance.new("Accessory")
+			assert(acc:IsA("Accoutrement") and acc:IsA("Instance") and acc:IsA("Object"))
+			local ls = Instance.new("LocalScript")
+			assert(ls:IsA("Script") and ls:IsA("BaseScript") and ls:IsA("LuaSourceContainer"))
+			local tool = Instance.new("Tool")
+			assert(tool:IsA("BackpackItem") and tool:IsA("Model"))
+			local wp = Instance.new("WedgePart")
+			assert(wp:IsA("FormFactorPart") and wp:IsA("BasePart"))
+
+			-- Creatability & ClassName read-only & service validation
+			local okBadCls = pcall(function() return Instance.new("NotAClass_zzz") end)
+			assert(not okBadCls, "invalid Instance.new must error")
+			local okAbstract = pcall(function() return Instance.new("BasePart") end)
+			assert(not okAbstract, "abstract Instance.new must error")
+			local okServiceNew = pcall(function() return Instance.new("Players") end)
+			assert(not okServiceNew, "service Instance.new must error")
+			local okClassWrite = pcall(function() wp.ClassName = "Model" end)
+			assert(not okClassWrite, "ClassName must be read-only")
+			local okBadSvc = pcall(function() return game:GetService("NotAService_zzz") end)
+			assert(not okBadSvc, "invalid GetService must error")
+			assert(game:FindService("NotAService_zzz") == nil, "FindService invalid must stay nil")
+
+			-- DataModel metadata & IsLoaded
+			assert(type(game.PlaceId) == "number" and game.PlaceId > 0)
+			assert(type(game.GameId) == "number" and type(game.CreatorId) == "number")
+			assert(type(game.JobId) == "string" and #game.JobId > 0)
+			assert(game:IsLoaded() == true)
+
+			-- Enums & aliases without polluting GetEnumItems
+			assert(Enum.Font.GothamMedium == Enum.Font.GothamSemibold and Enum.Font.GothamMedium.Value == 18)
+			assert(Enum.RaycastFilterType.Exclude == Enum.RaycastFilterType.Blacklist)
+			assert(Enum.RaycastFilterType.Include == Enum.RaycastFilterType.Whitelist)
+			assert(#Enum.RaycastFilterType:GetEnumItems() == 2)
+			assert(Enum.NonExistentEnum_zzz == nil and Enum.Font.NonExistentFont_zzz == nil)
+			assert(#Enum:GetEnums() == 664)
+
+			-- RaycastParams default FilterType, TweenInfo defaults, new datatypes
+			local rcp = RaycastParams.new()
+			assert(rcp.FilterType == Enum.RaycastFilterType.Exclude)
+			local ti = TweenInfo.new()
+			assert(ti.EasingStyle == Enum.EasingStyle.Quad and ti.EasingDirection == Enum.EasingDirection.Out)
+			assert(typeof(PathWaypoint.new(Vector3.zero)) == "PathWaypoint")
+			assert(typeof(FloatCurveKey.new(0, 1)) == "FloatCurveKey")
+			assert(typeof(RotationCurveKey.new(0, CFrame.new())) == "RotationCurveKey")
+			assert(typeof(CatalogSearchParams.new()) == "CatalogSearchParams")
+			assert(typeof(DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float)) == "DockWidgetPluginGuiInfo")
+			local st = SharedTable.new({ a = 1 })
+			assert(typeof(st) == "SharedTable" and st.a == 1 and SharedTable.size(st) == 1)
+			assert(typeof(CoordinateFrame.new(1, 2, 3)) == "CFrame")
+
+			-- Frozen stdlib identity & ypcall / collectgarbage
+			assert(getmetatable("").__index == string)
+			assert(ypcall(function() return 9 end) == true)
+			assert(type(collectgarbage("count")) == "number")
+		]],
+	})
+	check(r7.ok and r7.runtimeError == nil, `runTarget Roblox fidelity failed: {tostring(r7.runtimeError)}`)
 end
 
 print(`ALL LUAU TESTS PASSED ({passed} checks)`)

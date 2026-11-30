@@ -81,29 +81,34 @@ SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataM
   annotations, string interpolation, generalized iteration, `if-then-else`
   expressions, `+=` compound operators, `bit32`, `buffer`, `vector`, `utf8`,
   and `task` (`wait`, `spawn`, `defer`, `delay`, `cancel`, `synchronize`/`desynchronize`).
-- **DataTypes (`mock.luau`)**: 26 types (`Vector3`, `Vector2`, `Vector3int16`,
+- **DataTypes (`mock.luau`)**: 32 types (`Vector3`, `Vector2`, `Vector3int16`,
   `Vector2int16`, `CFrame`, `Color3`, `BrickColor`, `UDim`, `UDim2`, `Ray`,
   `Rect`, `NumberRange`, `NumberSequence`, `NumberSequenceKeypoint`,
   `ColorSequence`, `ColorSequenceKeypoint`, `Region3`, `Region3int16`,
   `TweenInfo`, `PhysicalProperties`, `Axes`, `Faces`, `Random`, `RaycastParams`,
-  `OverlapParams`, `DateTime`) with real math, `typeof()`, locked metatables,
-  and constructor formatting.
-- **Class hierarchy & defaults (`defaults.luau`)**: 146 class inheritance links
-  and default properties for 62 common classes (`BasePart`, `Part`, `Model`,
-  `Humanoid`, `Sound`, `GuiObject`, `TextLabel`, `ValueBase`, `ModuleScript`, ...).
-- **Runtime & Services (`sandbox.luau`)**: Locked `Enum`/`EnumType`/`EnumItem`
-  across 24 categories; `RBXScriptSignal` (`Connect`, `Once`, `Wait`, `Disconnect`)
-  firing `ChildAdded`/`Removed`, `DescendantAdded`/`Removing`, `AncestryChanged`,
-  `Changed`, `GetPropertyChangedSignal`, `AttributeChanged`, `Destroying`,
-  `BindableEvent`/`BindableFunction`; `Clone`, `Destroy`, `WaitForChild`,
-  `FindFirstChild*`, `FindFirstAncestor*`, tags & attributes, property sync
-  (`Position`/`CFrame`, `Color`/`BrickColor`, `ClockTime`/`TimeOfDay`, `Playing`/`IsPlaying`);
-  `Players` (with `LocalPlayer` and `Character` rig), `Lighting`, `RunService`
-  (frame stepping on `wait`/`Wait()`), `HttpService` (`JSONEncode`/`Decode`,
-  `GetAsync`, `PostAsync`, `RequestAsync`), `TweenService`, `CollectionService`,
-  `Debris`, `UserInputService`, `ContextActionService`, `StarterGui`,
-  `SoundService`, `TeleportService`, `MarketplaceService`, `ReflectionService`;
-  `ModuleScript` execution/caching via `require()`.
+  `OverlapParams`, `PathWaypoint`, `FloatCurveKey`, `RotationCurveKey`,
+  `CatalogSearchParams`, `DockWidgetPluginGuiInfo`, `SharedTable`, `DateTime`)
+  with real math, `typeof()`, locked metatables, and constructor formatting.
+- **Class hierarchy & defaults (`defaults.luau`)**: 962 Roblox class inheritance
+  links (`Object` root, 375 creatable classes validated by `Instance.new`) and
+  default properties for common classes (`BasePart`, `Part`, `Model`,
+  `Humanoid`, `Sound`, `GuiObject`, `TextLabel`, `ValueBase`, `ModuleScript`,
+  `DataModel`, ...).
+- **Runtime & Services (`sandbox.luau`, `enums.luau`)**: Locked
+  `Enum`/`EnumType`/`EnumItem` across 664 canonical Roblox categories (with
+  deprecated item aliases); `RBXScriptSignal` (`Connect`, `Once`, `Wait`,
+  `Disconnect`) firing `ChildAdded`/`Removed`, `DescendantAdded`/`Removing`,
+  `AncestryChanged`, `Changed`, `GetPropertyChangedSignal`, `AttributeChanged`,
+  `Destroying`, `BindableEvent`/`BindableFunction`; `Clone`, `Destroy`,
+  `WaitForChild`, `FindFirstChild*`, `FindFirstAncestor*`, tags & attributes,
+  property sync (`Position`/`CFrame`, `Color`/`BrickColor`,
+  `ClockTime`/`TimeOfDay`, `Playing`/`IsPlaying`); `Players` (with
+  `LocalPlayer` and `Character` rig), `Lighting`, `RunService` (frame stepping
+  on `wait`/`Wait()`), `HttpService` (`JSONEncode`/`Decode`, `GetAsync`,
+  `PostAsync`, `RequestAsync`), `TweenService`, `CollectionService`, `Debris`,
+  `UserInputService`, `ContextActionService`, `StarterGui`, `SoundService`,
+  `TeleportService`, `MarketplaceService`, `ReflectionService`; `ModuleScript`
+  execution/caching via `require()`.
 - **Unknown APIs**: Unknown properties read as `nil` (optionally tracked with
   `--log-unknown` or `--json`) so scripts degrade gracefully without crashing
   or receiving fabricated values.
@@ -113,8 +118,9 @@ SUMMARY	events=5	ops=655	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
 - `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
 - `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
+- `enums.luau` — Canonical Roblox `Enum` value tables and deprecated item aliases
 - `mock.luau` — Roblox DataType math, locked proxies, and pseudo-source formatters
-- `defaults.luau` — Roblox class hierarchy (`SUPERCLASS`) and default property builders
+- `defaults.luau` — Roblox class hierarchy (`SUPERCLASS`), creatability, and default property builders
 - `json.luau` — Strict JSON encoder/decoder for `HttpService` and IPC
 - `tests/test_luau.luau` — Luau unit & integration test suite
 - `tests/test_cli.py` — End-to-end CLI test suite
@@ -133,7 +139,7 @@ allocation limit (`--max-instances`), and a wall-clock timeout (`--timeout`).
 
 ```bash
 # Type-check all Luau modules in strict mode
-luau-analyze --mode=strict json.luau mock.luau defaults.luau sandbox.luau run_target.luau tests/test_luau.luau
+luau-analyze --mode=strict json.luau mock.luau enums.luau defaults.luau sandbox.luau run_target.luau tests/test_luau.luau
 
 # Run Luau unit tests directly
 luau tests/test_luau.luau

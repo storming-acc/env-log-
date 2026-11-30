@@ -267,6 +267,26 @@ local CTOR_FORMATTERS: { [string]: (val: any) -> string } = {
 	Random = function(): string return "Random.new()" end,
 	RaycastParams = function(): string return "RaycastParams.new()" end,
 	OverlapParams = function(): string return "OverlapParams.new()" end,
+	PathWaypoint = function(pw: any): string
+		local d = proxyData[pw]
+		local p = proxyData[d.Position]
+		local act = if d.Action ~= nil then tostring(d.Action) else "Enum.PathWaypointAction.Walk"
+		return `PathWaypoint.new(Vector3.new({fmt(p.X)}, {fmt(p.Y)}, {fmt(p.Z)}), {act})`
+	end,
+	FloatCurveKey = function(k: any): string
+		local d = proxyData[k]
+		return `FloatCurveKey.new({fmt(d.Time)}, {fmt(d.Value)})`
+	end,
+	RotationCurveKey = function(k: any): string
+		local d = proxyData[k]
+		return `RotationCurveKey.new({fmt(d.Time)}, {M.formatConstructor(d.Value) or "CFrame.new()"})`
+	end,
+	CatalogSearchParams = function(): string return "CatalogSearchParams.new()" end,
+	DockWidgetPluginGuiInfo = function(dg: any): string
+		local d = proxyData[dg]
+		return `DockWidgetPluginGuiInfo.new({tostring(d.InitialDockState)}, {tostring(d.InitialEnabled)}, {tostring(d.InitialEnabledShouldOverrideRestore)}, {fmt(d.FloatingXSize)}, {fmt(d.FloatingYSize)}, {fmt(d.MinWidth)}, {fmt(d.MinHeight)})`
+	end,
+	SharedTable = function(): string return "SharedTable.new()" end,
 	DateTime = function(dt: any): string
 		return `DateTime.fromUnixTimestampMillis({proxyData[dt].ms})`
 	end,
@@ -284,7 +304,7 @@ function M.formatConstructor(val: any): string?
 end
 
 
-function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
+function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string, string) -> any)?): { [string]: any }
 	local inst: { [string]: any } = {
 		proxyTypes = proxyTypes,
 		getData = M.getData,
@@ -1940,10 +1960,12 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	end
 	function TweenInfo.new(time: number?, easingStyle: any?, easingDirection: any?, repeatCount: number?, reverses: boolean?, delayTime: number?): any
 		charge(5)
+		local es = if easingStyle ~= nil then easingStyle elseif enumLookup then enumLookup("EasingStyle", "Quad") else nil
+		local ed = if easingDirection ~= nil then easingDirection elseif enumLookup then enumLookup("EasingDirection", "Out") else nil
 		return makeProxy("TweenInfo", {
 			Time = tonumber(time) or 1,
-			EasingStyle = easingStyle,
-			EasingDirection = easingDirection,
+			EasingStyle = es,
+			EasingDirection = ed,
 			RepeatCount = tonumber(repeatCount) or 0,
 			Reverses = if reverses ~= nil then reverses else false,
 			DelayTime = tonumber(delayTime) or 0,
@@ -2174,7 +2196,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		charge(5)
 		return makeProxy("RaycastParams", {
 			FilterDescendantsInstances = {},
-			FilterType = nil,
+			FilterType = if enumLookup then enumLookup("RaycastFilterType", "Exclude") else nil,
 			IgnoreWater = false,
 			CollisionGroup = "Default",
 			RespectCanCollide = false,
@@ -2201,12 +2223,243 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 		charge(5)
 		return makeProxy("OverlapParams", {
 			FilterDescendantsInstances = {},
-			FilterType = nil,
+			FilterType = if enumLookup then enumLookup("RaycastFilterType", "Exclude") else nil,
 			MaxParts = 0,
 			CollisionGroup = "Default",
 			RespectCanCollide = false,
 			BruteForceAllSlow = false,
 		}, ovp_mt)
+	end
+
+	-- ============================================================================
+	-- PathWaypoint / FloatCurveKey / RotationCurveKey / CatalogSearchParams / DockWidgetPluginGuiInfo / SharedTable
+	-- ============================================================================
+	local PathWaypoint: { [string]: any } = {}
+	local pw_mt: { [string]: any } = {}
+	pw_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Position" or k == "Action" or k == "Label" then return d[k] end
+		return nil
+	end
+	pw_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
+	pw_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "PathWaypoint" or proxyTypes[b] ~= "PathWaypoint" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Position == db.Position and da.Action == db.Action and da.Label == db.Label
+	end
+	pw_mt.__tostring = function(pw: any): string
+		local d = proxyData[pw]
+		return `\{{tostring(d.Position)}\}, {tostring(d.Action)}`
+	end
+	function PathWaypoint.new(position: any, action: any?, labelStr: string?): any
+		charge(5)
+		checkVec3(position, "PathWaypoint.new")
+		local act = if action ~= nil then action elseif enumLookup then enumLookup("PathWaypointAction", "Walk") else nil
+		return makeProxy("PathWaypoint", {
+			Position = position,
+			Action = act,
+			Label = if labelStr ~= nil then tostring(labelStr) else "",
+		}, pw_mt)
+	end
+
+	local FloatCurveKey: { [string]: any } = {}
+	local fck_mt: { [string]: any } = {}
+	fck_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Time" or k == "Value" or k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" then
+			return d[k]
+		end
+		return nil
+	end
+	fck_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" or k == "Time" or k == "Value" then
+			d[k] = v
+			return
+		end
+		error(`{tostring(k)} cannot be assigned to`, 0)
+	end
+	fck_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "FloatCurveKey" or proxyTypes[b] ~= "FloatCurveKey" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Time == db.Time and da.Value == db.Value and da.Interpolation == db.Interpolation
+	end
+	fck_mt.__tostring = function(k: any): string
+		local d = proxyData[k]
+		return `{fmtReadable(d.Time)} {fmtReadable(d.Value)}`
+	end
+	function FloatCurveKey.new(time: number, value: number, interpolation: any?): any
+		charge(5)
+		local interp = if interpolation ~= nil then interpolation elseif enumLookup then enumLookup("KeyInterpolationMode", "Cubic") else nil
+		return makeProxy("FloatCurveKey", {
+			Time = tonumber(time) or 0,
+			Value = tonumber(value) or 0,
+			Interpolation = interp,
+			LeftTangent = 0,
+			RightTangent = 0,
+		}, fck_mt)
+	end
+
+	local RotationCurveKey: { [string]: any } = {}
+	local rck_mt: { [string]: any } = {}
+	rck_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Time" or k == "Value" or k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" then
+			return d[k]
+		end
+		return nil
+	end
+	rck_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if k == "Interpolation" or k == "LeftTangent" or k == "RightTangent" or k == "Time" or k == "Value" then
+			d[k] = v
+			return
+		end
+		error(`{tostring(k)} cannot be assigned to`, 0)
+	end
+	rck_mt.__eq = function(a: any, b: any): boolean
+		if proxyTypes[a] ~= "RotationCurveKey" or proxyTypes[b] ~= "RotationCurveKey" then return false end
+		local da, db = proxyData[a], proxyData[b]
+		return da.Time == db.Time and da.Value == db.Value and da.Interpolation == db.Interpolation
+	end
+	rck_mt.__tostring = function(k: any): string
+		local d = proxyData[k]
+		return `{fmtReadable(d.Time)} {tostring(d.Value)}`
+	end
+	function RotationCurveKey.new(time: number, value: any, interpolation: any?): any
+		charge(5)
+		local interp = if interpolation ~= nil then interpolation elseif enumLookup then enumLookup("KeyInterpolationMode", "Cubic") else nil
+		return makeProxy("RotationCurveKey", {
+			Time = tonumber(time) or 0,
+			Value = if value ~= nil then value else CFrame.identity,
+			Interpolation = interp,
+			LeftTangent = 0,
+			RightTangent = 0,
+		}, rck_mt)
+	end
+
+	local CatalogSearchParams: { [string]: any } = {}
+	local csp_mt: { [string]: any } = {}
+	csp_mt.__index = function(self: any, k: string): any
+		return proxyData[self][k]
+	end
+	csp_mt.__newindex = function(self: any, k: string, v: any)
+		local d = proxyData[self]
+		if d[k] == nil and k ~= "SearchKeyword" and k ~= "MinPrice" and k ~= "MaxPrice" and k ~= "SortType" and k ~= "SortAggregation" and k ~= "CategoryFilter" and k ~= "SalesTypeFilter" and k ~= "BundleTypes" and k ~= "AssetTypes" and k ~= "IncludeOffSale" and k ~= "CreatorName" and k ~= "Limit" then
+			error(`{tostring(k)} is not a valid member of CatalogSearchParams`, 0)
+		end
+		d[k] = v
+	end
+	csp_mt.__tostring = function(): string return "CatalogSearchParams" end
+	function CatalogSearchParams.new(): any
+		charge(5)
+		return makeProxy("CatalogSearchParams", {
+			SearchKeyword = "",
+			MinPrice = 0,
+			MaxPrice = 2147483647,
+			SortType = if enumLookup then enumLookup("CatalogSortType", "Relevance") else nil,
+			SortAggregation = if enumLookup then enumLookup("CatalogSortAggregation", "AllTime") else nil,
+			CategoryFilter = if enumLookup then enumLookup("CatalogCategoryFilter", "None") else nil,
+			SalesTypeFilter = if enumLookup then enumLookup("SalesTypeFilter", "All") else nil,
+			BundleTypes = {},
+			AssetTypes = {},
+			IncludeOffSale = false,
+			CreatorName = "",
+			Limit = 30,
+		}, csp_mt)
+	end
+
+	local DockWidgetPluginGuiInfo: { [string]: any } = {}
+	local dw_mt: { [string]: any } = {}
+	dw_mt.__index = function(self: any, k: string): any
+		return proxyData[self][k]
+	end
+	dw_mt.__newindex = function(_self: any, k: any) error(`{tostring(k)} cannot be assigned to`, 0) end
+	dw_mt.__tostring = function(): string return "DockWidgetPluginGuiInfo" end
+	function DockWidgetPluginGuiInfo.new(initDockState: any?, initEnabled: boolean?, overrideEnabledRestore: boolean?, floatingXSize: number?, floatingYSize: number?, minWidth: number?, minHeight: number?): any
+		charge(5)
+		local ds = if initDockState ~= nil then initDockState elseif enumLookup then enumLookup("InitialDockState", "Float") else nil
+		return makeProxy("DockWidgetPluginGuiInfo", {
+			InitialDockState = ds,
+			InitialEnabled = initEnabled == true,
+			InitialEnabledShouldOverrideRestore = overrideEnabledRestore == true,
+			FloatingXSize = tonumber(floatingXSize) or 0,
+			FloatingYSize = tonumber(floatingYSize) or 0,
+			MinWidth = tonumber(minWidth) or 0,
+			MinHeight = tonumber(minHeight) or 0,
+		}, dw_mt)
+	end
+
+	local SharedTable: { [string]: any } = {}
+	local st_mt: { [string]: any } = {}
+	st_mt.__index = function(self: any, k: any): any
+		return proxyData[self].data[k]
+	end
+	st_mt.__newindex = function(self: any, k: any, v: any)
+		local d = proxyData[self]
+		if d.frozen then
+			error("SharedTable is frozen", 0)
+		end
+		d.data[k] = v
+	end
+	st_mt.__len = function(self: any): number
+		return #proxyData[self].data
+	end
+	st_mt.__tostring = function(): string return "SharedTable" end
+	function SharedTable.new(tbl: { [any]: any }?): any
+		charge(5)
+		local copy: { [any]: any } = {}
+		if type(tbl) == "table" then
+			for k, v in tbl do
+				copy[k] = v
+			end
+		end
+		return makeProxy("SharedTable", { data = copy, frozen = false }, st_mt)
+	end
+	function SharedTable.size(st: any): number
+		local d = proxyData[st]
+		local c = 0
+		for _ in d.data do
+			c += 1
+		end
+		return c
+	end
+	function SharedTable.clear(st: any)
+		local d = proxyData[st]
+		if d.frozen then error("SharedTable is frozen", 0) end
+		table.clear(d.data)
+	end
+	function SharedTable.clone(st: any, deep: boolean?): any
+		local d = proxyData[st]
+		local copy: { [any]: any } = {}
+		for k, v in d.data do
+			if deep and proxyTypes[v] == "SharedTable" then
+				copy[k] = SharedTable.clone(v, true)
+			else
+				copy[k] = v
+			end
+		end
+		return makeProxy("SharedTable", { data = copy, frozen = false }, st_mt)
+	end
+	function SharedTable.cloneAndFreeze(st: any, deep: boolean?): any
+		local cl = SharedTable.clone(st, deep)
+		proxyData[cl].frozen = true
+		return cl
+	end
+	function SharedTable.isFrozen(st: any): boolean
+		return proxyData[st].frozen == true
+	end
+	function SharedTable.increment(st: any, k: any, delta: number): number
+		local d = proxyData[st]
+		if d.frozen then error("SharedTable is frozen", 0) end
+		local prev = tonumber(d.data[k]) or 0
+		d.data[k] = prev + delta
+		return prev
+	end
+	function SharedTable.update(st: any, k: any, fn: (any) -> any)
+		local d = proxyData[st]
+		if d.frozen then error("SharedTable is frozen", 0) end
+		d.data[k] = fn(d.data[k])
 	end
 
 	-- ============================================================================
@@ -2377,6 +2630,12 @@ function M.create(chargeCallback: ((cost: number) -> ())?): { [string]: any }
 	inst.Random = Random
 	inst.RaycastParams = RaycastParams
 	inst.OverlapParams = OverlapParams
+	inst.PathWaypoint = PathWaypoint
+	inst.FloatCurveKey = FloatCurveKey
+	inst.RotationCurveKey = RotationCurveKey
+	inst.CatalogSearchParams = CatalogSearchParams
+	inst.DockWidgetPluginGuiInfo = DockWidgetPluginGuiInfo
+	inst.SharedTable = SharedTable
 	inst.DateTime = DateTime
 	return inst
 end
@@ -2407,6 +2666,12 @@ M.Faces = defaultInst.Faces
 M.Random = defaultInst.Random
 M.RaycastParams = defaultInst.RaycastParams
 M.OverlapParams = defaultInst.OverlapParams
+M.PathWaypoint = defaultInst.PathWaypoint
+M.FloatCurveKey = defaultInst.FloatCurveKey
+M.RotationCurveKey = defaultInst.RotationCurveKey
+M.CatalogSearchParams = defaultInst.CatalogSearchParams
+M.DockWidgetPluginGuiInfo = defaultInst.DockWidgetPluginGuiInfo
+M.SharedTable = defaultInst.SharedTable
 M.DateTime = defaultInst.DateTime
 
 return M
