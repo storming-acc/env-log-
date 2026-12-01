@@ -103,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--executor-name", default="Wave", help="Executor name returned by identifyexecutor()/getexecutorname() (default: Wave)")
     ap.add_argument("--deobf", action="store_true", help="Apply static deobfuscation passes (Luraph/Moonsec/IronBrew2/77f/Prometheus/Hercules/etc.) before execution")
     ap.add_argument("--deobf-only", action="store_true", help="Run static deobfuscation only and output the simplified Luau source without executing")
-    ap.add_argument("--deobf-tool", default=None, help="Select specialized static deobfuscator (auto, generic, moonsec, ib2, f77, prometheus, promdeobf, clyde, hercules, ironveil, luaobfuscator, moonveil, snowveil, arcway, luau_vm_v3)")
+    ap.add_argument("--deobf-tool", default=None, help="Select specialized static deobfuscator (auto, generic, luraph, moonsec, moonsec_axom, ib2, ib2_axom, f77, prometheus, prom_axom, promdeobf, clyde, hercules, ironveil, luaobfuscator, moonveil, snowveil, voltfuscator, wynfuscate, arcway, luau_vm_v3)")
     ap.add_argument("--list-deobfs", action="store_true", help="List available integrated static deobfuscators and exit")
     ap.add_argument("--detect-obf", action="store_true", help="Detect obfuscator signatures and report metadata without executing")
     ap.add_argument("--no-rename", action="store_true", help="Keep original confusable identifier names during --deobf/--deobf-only")

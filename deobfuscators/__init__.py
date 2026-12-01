@@ -7,11 +7,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 from typing import Any
 
 PKG_DIR = Path(__file__).resolve().parent
+VENDOR_DIR = PKG_DIR / "_vendor"
 
 
 @dataclass
@@ -26,15 +29,30 @@ class SpecializedResult:
 
 
 TOOL_REGISTRY: dict[str, dict[str, str]] = {
+    "luraph": {
+        "name": "Luraph (v14.x / v15.x)",
+        "engine": "node+python+luau",
+        "description": "Hybrid Luau-AST + SCCP + live-VM Luraph v14/v15/v15.1/v15.2 devirtualizer & tracer",
+    },
     "moonsec": {
         "name": "MoonSec V3",
         "engine": "python",
         "description": "Pure-Python MoonSec V3 static VM devirtualizer -> Lua 5.1 IR/source",
     },
+    "moonsec_axom": {
+        "name": "MoonSec V2/V3 (Axomic)",
+        "engine": "python",
+        "description": "Python/luaparser MoonSec V3 (and V2 table/exec) static devirtualizer",
+    },
     "ib2": {
         "name": "IronBrew2",
         "engine": "python",
         "description": "Pure-Python IronBrew2 / IB2JS / AztupBrew VM + superop lifter",
+    },
+    "ib2_axom": {
+        "name": "IronBrew2 / AztupBrew (Axomic)",
+        "engine": "python",
+        "description": "Python/luaparser IronBrew2 V2.7.0/2.7.1 & AztupBrew V2.7.2 devirtualizer",
     },
     "f77": {
         "name": "77fuscator",
@@ -45,6 +63,11 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
         "name": "Prometheus",
         "engine": "node",
         "description": "Prometheus VM, constant-pool & string-encryption solver (Node.js)",
+    },
+    "prom_axom": {
+        "name": "Prometheus (Axomic)",
+        "engine": "node",
+        "description": "Extended Prometheus / WeAreDevs AST & constant-pool solver (Node.js)",
     },
     "promdeobf": {
         "name": "PromDeobf",
@@ -68,18 +91,28 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
     },
     "luaobfuscator": {
         "name": "LuaObfuscator",
-        "engine": "node",
-        "description": "LuaObfuscator VM reconstructor & disassembler (Node.js)",
+        "engine": "python",
+        "description": "LuaObfuscator (ChaoticGood/Evil/VM) pure-Python solver with Node fallback",
     },
     "moonveil": {
         "name": "MoonVeil",
         "engine": "python+luau",
-        "description": "MoonVeil v1.4.x devirtualizer & string recovery (requires Luau CLI)",
+        "description": "MoonVeil v1.4.x / beta devirtualizer & string recovery (requires Luau CLI)",
     },
     "snowveil": {
         "name": "SnowVeil",
         "engine": "node",
         "description": "SnowVeil static VM & macro-stream deobfuscator (Node.js)",
+    },
+    "voltfuscator": {
+        "name": "Voltfuscator",
+        "engine": "python",
+        "description": "Pure-Python Voltfuscator v8.x static constant/VM decoder",
+    },
+    "wynfuscate": {
+        "name": "wYnFuscate",
+        "engine": "python",
+        "description": "Pure-Python wYnFuscate VM lifter & bootstrap string extractor",
     },
     "arcway": {
         "name": "Arcway",
@@ -94,18 +127,27 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
 }
 
 TOOL_ALIASES: dict[str, str] = {
+    "luraph_v15": "luraph",
+    "luraph_v14": "luraph",
+    "lph": "luraph",
     "moonsecv3": "moonsec",
     "moonsec-v3": "moonsec",
+    "moonsec2": "moonsec_axom",
     "ironbrew2": "ib2",
     "ironbrew": "ib2",
     "aztupbrew": "ib2",
+    "ib2-axom": "ib2_axom",
     "77f": "f77",
     "77fuscator": "f77",
     "deobf77": "f77",
     "pdeobf": "prometheus",
     "wearedevs": "prometheus",
+    "prom-axom": "prom_axom",
+    "prometheus2": "prom_axom",
     "prom-deobf": "promdeobf",
     "hercules-deobfuscator": "hercules",
+    "volt": "voltfuscator",
+    "wyn": "wynfuscate",
     "luau-vm-v3": "luau_vm_v3",
     "luauvmv3": "luau_vm_v3",
 }
@@ -120,15 +162,29 @@ def _find_node() -> str | None:
     return shutil.which("node")
 
 
+def _find_luau(luau_bin: str | None = None) -> str | None:
+    for cand in (
+        luau_bin,
+        os.environ.get("LUAU_EXECUTABLE"),
+        os.environ.get("LUAU_BIN"),
+        shutil.which("luau"),
+        "/tmp/build/luau-0.748/luau",
+    ):
+        if cand and (Path(cand).is_file() or shutil.which(cand)):
+            return str(cand)
+    return None
+
+
 def list_deobfuscators(*, luau_bin: str | None = None) -> list[dict[str, Any]]:
     node_bin = _find_node()
+    resolved_luau = _find_luau(luau_bin)
     out: list[dict[str, Any]] = []
     for key, meta in TOOL_REGISTRY.items():
         eng = meta["engine"]
         avail = True
-        if eng == "node" and not node_bin:
+        if "node" in eng and not node_bin:
             avail = False
-        elif "luau" in eng and not (luau_bin or shutil.which("luau") or os.environ.get("LUAU_EXECUTABLE")):
+        if "luau" in eng and not resolved_luau:
             avail = False
         out.append({
             "id": key,
@@ -138,6 +194,10 @@ def list_deobfuscators(*, luau_bin: str | None = None) -> list[dict[str, Any]]:
             "description": meta["description"],
         })
     return out
+
+
+_LURAPH_HEADER_RE = re.compile(r"This file was protected using Luraph Obfuscator v(\d+)", re.I)
+_LURAPH_VM_SHAPE_RE = re.compile(r"\[\d+\]=(?:bit32|buffer|string|table|math)\.\w+")
 
 
 def detect_specialized_tools(source: str) -> list[str]:
@@ -156,23 +216,80 @@ def detect_specialized_tools(source: str) -> list[str]:
     except Exception:
         pass
 
+    # Check LuaObfuscator (ChaoticGood/Evil/VM) before stripped IB2 so v0..v6 bxor prologues don't misroute
+    luaobf_matched = (
+        "LuaObfuscator" in source
+        or "LOL!" in source[:4096]
+        or (
+            len(source) > 1500
+            and re.search(r"\\\d{2,3}", source[:8192])
+            and (
+                re.search(r"\b(?:bit32|bit)\.bxor\b", source[:4096])
+                or (re.search(r"bit32\s+or\s+bit", source[:1024]) and ".bxor" in source[:1024])
+            )
+            and ("v_0" in source or "v0" in source[:256] or "Chaotic" in source or re.search(r"\blocal\s+v\d+\s*=\s*tonumber\b", source[:1024]))
+        )
+    )
+    if luaobf_matched:
+        add("luaobfuscator")
+
+    # Stripped or watermarked IronBrew2 / AztupBrew
+    ib2_matched = False
     try:
         from .ib2.ib2_deobf import detect_ib2
         if detect_ib2(source):
-            add("ib2")
+            ib2_matched = True
     except Exception:
         pass
+    if not ib2_matched and not luaobf_matched and len(source) > 1500 and (
+        re.search(r"ironbrew2|aztupbrew|IB_INLINING", source, re.I)
+        or (
+            re.search(r"string\.byte", source[:2048])
+            and re.search(r"string\.char", source[:2048])
+            and re.search(r"math\.ldexp", source[:2048])
+            and re.search(r"getfenv", source[:2048])
+        )
+    ):
+        ib2_matched = True
+    if ib2_matched:
+        add("ib2")
+        add("ib2_axom")
 
+    if len(source) > 800 and (
+        "Protected_by_MoonSecV2" in source[:8192] or "discord.gg/gQEH2uZxUk" in source[:8192]
+    ):
+        add("moonsec_axom")
     try:
         from .moonsec.moonsec_deobf import detect_moonsec
         if len(source) > 800 and detect_moonsec(source):
             add("moonsec")
+            add("moonsec_axom")
     except Exception:
         pass
 
-    # 2. Hercules
+    # 2. Luraph (v14.x / v15.x VM payloads — keep synthetic LPH_* snippets on static deobf.py)
+    if len(source) > 1500 and (
+        _LURAPH_HEADER_RE.search(source[:600])
+        or (
+            "return setmetatable({" in source[:65536]
+            and (_LURAPH_VM_SHAPE_RE.search(source[:65536]) or "LPH" in source[:200000])
+        )
+    ):
+        add("luraph")
+
+    # 3. Voltfuscator
+    if len(source) > 1200 and (
+        re.search(r"Voltfuscator\s+v?[\d.]+", source, re.I)
+        or ("% 65521" in source[:32768] and "% 2147483647" in source[:32768])
+    ):
+        add("voltfuscator")
+
+    # 4. wYnFuscate
+    if len(source) > 800 and ("wYnFuscate" in source or "wynfuscate" in source.lower()):
+        add("wynfuscate")
+
+    # 5. Hercules
     try:
-        import sys
         herc_dir = str(PKG_DIR / "hercules")
         if herc_dir not in sys.path:
             sys.path.insert(0, herc_dir)
@@ -183,7 +300,7 @@ def detect_specialized_tools(source: str) -> list[str]:
         if re.search(r"Hercules\s+Obfuscator|Protected\s+by\s+Hercules", source, re.I) and len(source) > 600:
             add("hercules")
 
-    # 3. Clyde
+    # 6. Clyde
     if (
         "clydeprotection" in source.lower()
         or (re.search(r'local\s+_\w+=\(""\)\["\\99\\104', source) and re.search(r'\["\\98\\121\\116\\101"\]', source))
@@ -191,25 +308,32 @@ def detect_specialized_tools(source: str) -> list[str]:
     ):
         add("clyde")
 
-    # 4. Prometheus & PromDeobf (require large wrapped VM / obfuscated payload, not short generic tests)
+    # 7. LuaObfuscator fallback (already added early if luaobf_matched)
+
+    # 8. Prometheus / WeAreDevs & PromDeobf
     if len(source) > 1500 and re.search(
         r"protected\s+(?:with|using)\s+Prometheus|Prometheus\s+Obfuscator|wearedevs\.net/obfuscator",
         source,
         re.I,
     ):
         add("prometheus")
-    elif len(source) > 1500 and re.search(r"local\s+v\d+\s*=\s*\{", source) and re.search(r"for\s+v\d+\s*=\s*1\s*,\s*#v\d+", source):
+        add("prom_axom")
+    elif len(source) > 1500 and (
+        (re.search(r"local\s+v\d+\s*=\s*\{", source) and re.search(r"for\s+v\d+\s*=\s*1\s*,\s*#v\d+", source))
+        or re.search(r'^return\s*\(\s*function\s*\(\s*\.\.\.\s*\)\s*local\s+[A-Za-z_]\w*\s*=\s*\{\s*"\\[0-9]{3}', source[:512])
+    ):
         add("prometheus")
+        add("prom_axom")
         add("promdeobf")
 
-    # 5. MoonVeil (large serialized VM files; short stubs use fast extract_moonveil_vm_dump)
+    # 9. MoonVeil (large serialized VM files; short stubs use fast extract_moonveil_vm_dump)
     if len(source) > 1500 and (
         re.search(r"MoonVeil(?:\s+Obfuscator)?\s+v?[\d.]+", source, re.I)
         or re.search(r"local\s+[\w,\s]+=\s*(?:type|getmetatable|pairs|bit32\s*\.\s*bxor)(?:\s*,\s*(?:type|getmetatable|pairs|bit32\s*\.\s*bxor)){3}", source)
     ):
         add("moonveil")
 
-    # 6. Ironveil
+    # 10. Ironveil
     if (
         "Ironveil" in source
         or (
@@ -220,37 +344,76 @@ def detect_specialized_tools(source: str) -> list[str]:
     ):
         add("ironveil")
 
-    # 7. LuaObfuscator
-    if "LuaObfuscator" in source or (
-        re.search(r"\b(?:bit32|bit)\.bxor\b", source) and "v_0" in source and "while" in source and len(source) > 4000
-    ):
-        add("luaobfuscator")
-
-    # 8. Arcway
+    # 11. Arcway
     if (
         "Arcway" in source
         or (re.search(r"if\s+\w+\(\w+\)\s*~=\s*\d{6,12}\s+then\s+error", source) and re.search(r"\*\s*37\s*\+", source))
     ):
         add("arcway")
 
-    # 9. SnowVeil
+    # 12. SnowVeil
     if "SnowVeil" in source or ("bit32.bxor" in source and "2779993861" in source):
         add("snowveil")
 
-    # 10. Luau VM v3
+    # 13. Luau VM v3
     if re.search(r"luau\s*vm\s*v3", source, re.I) or ("vm_package" in source and "manifest" in source):
         add("luau_vm_v3")
 
     return cands
 
 
-def _build_env(*, luau_bin: str | None = None) -> dict[str, str]:
+def _build_env(*, luau_bin: str | None = None, extra_py_paths: list[Path] | None = None) -> dict[str, str]:
     env = dict(os.environ)
-    if luau_bin:
-        env.setdefault("LUAU_EXECUTABLE", luau_bin)
-        env.setdefault("MOONVEIL_LUAU", luau_bin)
-        env["PATH"] = f"{Path(luau_bin).parent}{os.pathsep}{env.get('PATH', '')}"
+    resolved_luau = _find_luau(luau_bin)
+    if resolved_luau:
+        luau_p = Path(resolved_luau)
+        env.setdefault("LUAU_EXECUTABLE", str(luau_p))
+        env.setdefault("LUAU_BIN", str(luau_p))
+        env.setdefault("MOONVEIL_LUAU", str(luau_p))
+        ast_sibling = luau_p.parent / ("luau-ast.exe" if os.name == "nt" else "luau-ast")
+        if ast_sibling.is_file():
+            env.setdefault("LUAU_AST_EXECUTABLE", str(ast_sibling))
+        env["PATH"] = f"{luau_p.parent}{os.pathsep}{env.get('PATH', '')}"
+    if extra_py_paths:
+        cur = env.get("PYTHONPATH", "")
+        joined = os.pathsep.join(str(p) for p in extra_py_paths)
+        env["PYTHONPATH"] = f"{joined}{os.pathsep}{cur}" if cur else joined
     return env
+
+
+def _run_proc(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    timeout: float = 30.0,
+) -> tuple[int, str, str]:
+    """Run a child command in its own process group and kill the whole group on timeout."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=(os.name != "nt"),
+    )
+    try:
+        out_b, err_b = proc.communicate(timeout=timeout)
+        return (
+            proc.returncode,
+            out_b.decode("utf-8", errors="replace"),
+            err_b.decode("utf-8", errors="replace"),
+        )
+    except subprocess.TimeoutExpired:
+        if os.name != "nt":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        else:
+            proc.kill()
+        proc.communicate()
+        raise
 
 
 def run_deobfuscator(
@@ -313,7 +476,6 @@ def run_deobfuscator(
             return SpecializedResult(tool=tid, ok=bool(out.strip()), source=out)
 
         if tid == "hercules":
-            import sys
             herc_dir = str(PKG_DIR / "hercules")
             if herc_dir not in sys.path:
                 sys.path.insert(0, herc_dir)
@@ -328,21 +490,56 @@ def run_deobfuscator(
                 metadata={"mode": hres.mode, "stats": hres.stats or {}},
             )
 
-        # CLI-based tools isolated cleanly inside TemporaryDirectory
-        env = _build_env(luau_bin=luau_bin)
+        extra_py: list[Path] = []
+        if tid in ("ib2_axom", "moonsec_axom"):
+            extra_py.append(VENDOR_DIR)
+        env = _build_env(luau_bin=luau_bin, extra_py_paths=extra_py)
+
         with tempfile.TemporaryDirectory(prefix=f"deob_{tid}_") as td:
             tmp = Path(td)
             inp = tmp / "input.lua"
             outp = tmp / "output.lua"
             inp.write_bytes(source.encode("latin-1", errors="replace"))
 
-            if tid in ("prometheus", "promdeobf", "clyde", "ironveil", "luaobfuscator", "snowveil"):
+            if tid == "luraph":
+                node_bin = _find_node()
+                if not node_bin:
+                    return SpecializedResult(tool=tid, ok=False, error="node interpreter not found on PATH")
+                env.setdefault("DEOB_FAST", "1")
+                env.setdefault("PYTHON_BIN", sys.executable)
+                budget_s = max(4, min(15, int(timeout * 0.45)))
+                node_t = max(8, int(timeout * 0.85))
+                cmd = [
+                    node_bin,
+                    str(PKG_DIR / "luraph" / "deob.js"),
+                    str(inp),
+                    "-o",
+                    str(outp),
+                    "--timeout",
+                    str(node_t),
+                    "--budget",
+                    str(budget_s),
+                    "--max-runs",
+                    "4",
+                ]
+                rc, stdout_s, stderr_s = _run_proc(cmd, cwd=PKG_DIR / "luraph", env=env, timeout=timeout)
+                if outp.is_file():
+                    text = outp.read_text(encoding="utf-8", errors="replace")
+                    if text.strip():
+                        return SpecializedResult(tool=tid, ok=True, source=text)
+                msg = (stderr_s or stdout_s).strip()[-400:] or f"luraph failed (exit {rc})"
+                return SpecializedResult(tool=tid, ok=False, error=msg)
+
+            if tid in ("prometheus", "prom_axom", "promdeobf", "clyde", "ironveil", "snowveil"):
                 node_bin = _find_node()
                 if not node_bin:
                     return SpecializedResult(tool=tid, ok=False, error="node interpreter not found on PATH")
                 if tid == "prometheus":
                     cmd = [node_bin, str(PKG_DIR / "prometheus" / "bin" / "pdeobf.js"), str(inp), "-o", str(outp), "-q"]
                     cwd = PKG_DIR / "prometheus"
+                elif tid == "prom_axom":
+                    cmd = [node_bin, str(PKG_DIR / "prom_axom" / "deobfuscator.js"), str(inp), "-o", str(outp)]
+                    cwd = PKG_DIR / "prom_axom"
                 elif tid == "promdeobf":
                     cmd = [node_bin, str(PKG_DIR / "promdeobf" / "main.js"), str(inp), "-o", str(outp)]
                     cwd = PKG_DIR / "promdeobf"
@@ -352,56 +549,142 @@ def run_deobfuscator(
                 elif tid == "ironveil":
                     cmd = [node_bin, str(PKG_DIR / "ironveil" / "index.js"), str(inp), str(outp)]
                     cwd = PKG_DIR / "ironveil"
-                elif tid == "luaobfuscator":
-                    cmd = [node_bin, str(PKG_DIR / "luaobfuscator" / "index.js"), str(inp), "--out", str(outp)]
-                    cwd = PKG_DIR / "luaobfuscator"
                 else:  # snowveil
                     cmd = [node_bin, str(PKG_DIR / "snowveil" / "deobf.js"), str(inp), "-o", str(outp)]
                     cwd = PKG_DIR / "snowveil"
 
-                proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
-                # For explicit `--deobf-tool prometheus`, retry with --force if detection failed
-                if tid == "prometheus" and proc.returncode == 3:
-                    cmd_f = cmd + ["--force"]
-                    proc = subprocess.run(cmd_f, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
-                if proc.returncode != 0 or not outp.is_file():
-                    msg = (proc.stderr or proc.stdout).strip()[:400] or f"exit code {proc.returncode}"
+                rc, stdout_s, stderr_s = _run_proc(cmd, cwd=cwd, env=env, timeout=timeout)
+                if tid == "prometheus" and rc == 3:
+                    rc, stdout_s, stderr_s = _run_proc(cmd + ["--force"], cwd=cwd, env=env, timeout=timeout)
+                if rc != 0 or not outp.is_file():
+                    msg = (stderr_s or stdout_s).strip()[:400] or f"exit code {rc}"
                     return SpecializedResult(tool=tid, ok=False, error=msg)
                 text = outp.read_text(encoding="utf-8", errors="replace")
                 return SpecializedResult(tool=tid, ok=bool(text.strip()), source=text)
 
+            if tid == "luaobfuscator":
+                # Prefer pure-Python ChaoticGood/Evil/VM lifter; fall back to Node tool
+                py_cmd = [sys.executable, str(PKG_DIR / "luaobfuscator_py" / "cli.py"), str(inp), str(outp)]
+                rc, stdout_s, stderr_s = _run_proc(py_cmd, cwd=PKG_DIR / "luaobfuscator_py", env=env, timeout=timeout)
+                if rc in (0, 3) and outp.is_file() and outp.read_text(encoding="utf-8", errors="replace").strip():
+                    text = outp.read_text(encoding="utf-8", errors="replace")
+                    return SpecializedResult(tool=tid, ok=True, source=text)
+                node_bin = _find_node()
+                if node_bin:
+                    node_out = tmp / "node_out.lua"
+                    ncmd = [node_bin, str(PKG_DIR / "luaobfuscator" / "index.js"), str(inp), "--out", str(node_out)]
+                    nrc, nout, nerr = _run_proc(ncmd, cwd=PKG_DIR / "luaobfuscator", env=env, timeout=timeout)
+                    if nrc == 0 and node_out.is_file() and node_out.read_text(encoding="utf-8", errors="replace").strip():
+                        return SpecializedResult(tool=tid, ok=True, source=node_out.read_text(encoding="utf-8", errors="replace"))
+                    msg = (nerr or nout or stderr_s or stdout_s).strip()[:400] or f"exit code {nrc}"
+                else:
+                    msg = (stderr_s or stdout_s).strip()[:400] or f"exit code {rc}"
+                return SpecializedResult(tool=tid, ok=False, error=msg)
+
+            if tid == "ib2_axom":
+                cmd = [sys.executable, str(PKG_DIR / "ib2_axom" / "processor.py"), str(inp), str(outp)]
+                rc, stdout_s, stderr_s = _run_proc(cmd, cwd=PKG_DIR / "ib2_axom", env=env, timeout=timeout)
+                if rc == 0 and outp.is_file() and outp.read_text(encoding="utf-8", errors="replace").strip():
+                    return SpecializedResult(tool=tid, ok=True, source=outp.read_text(encoding="utf-8", errors="replace"))
+                msg = (stderr_s or stdout_s).strip()[:400] or f"ib2_axom failed (exit {rc})"
+                return SpecializedResult(tool=tid, ok=False, error=msg)
+
+            if tid == "moonsec_axom":
+                cmd = [sys.executable, str(PKG_DIR / "moonsec_axom" / "deobf.py"), str(inp), str(outp)]
+                rc, stdout_s, stderr_s = _run_proc(cmd, cwd=PKG_DIR / "moonsec_axom", env=env, timeout=timeout)
+                if rc == 0 and outp.is_file() and outp.read_text(encoding="utf-8", errors="replace").strip():
+                    return SpecializedResult(tool=tid, ok=True, source=outp.read_text(encoding="utf-8", errors="replace"))
+                msg = (stderr_s or stdout_s).strip()[:400] or f"moonsec_axom failed (exit {rc})"
+                return SpecializedResult(tool=tid, ok=False, error=msg)
+
+            if tid == "voltfuscator":
+                cmd = [sys.executable, str(PKG_DIR / "voltfuscator" / "voltfuscatordeobfuscate.py"), str(inp), "-o", str(outp)]
+                rc, stdout_s, stderr_s = _run_proc(cmd, cwd=PKG_DIR / "voltfuscator", env=env, timeout=timeout)
+                if rc == 0 and outp.is_file() and outp.read_text(encoding="utf-8", errors="replace").strip():
+                    return SpecializedResult(tool=tid, ok=True, source=outp.read_text(encoding="utf-8", errors="replace"))
+                msg = (stderr_s or stdout_s).strip()[:400] or f"voltfuscator failed (exit {rc})"
+                return SpecializedResult(tool=tid, ok=False, error=msg)
+
+            if tid == "wynfuscate":
+                out_dir = tmp / "wyn_out"
+                out_dir.mkdir(exist_ok=True)
+                cmd = [sys.executable, str(PKG_DIR / "wynfuscate" / "wynfuscate_deobfuscator.py"), str(inp), "-o", str(out_dir)]
+                rc, stdout_s, stderr_s = _run_proc(cmd, cwd=PKG_DIR / "wynfuscate", env=env, timeout=timeout)
+                deob_files = sorted(out_dir.glob("*.deobf.lua"))
+                disasm_f = next(iter(out_dir.glob("*.disassembly.txt")), None)
+                disasm_txt = disasm_f.read_text(encoding="utf-8", errors="replace") if disasm_f else ""
+                strs: list[str] = []
+                for sname in ("input.vm_strings.txt", "input.bootstrap_strings.txt"):
+                    sf = out_dir / sname
+                    if sf.is_file():
+                        for ln in sf.read_text(encoding="utf-8", errors="replace").splitlines():
+                            m = re.match(r"^\[\d+\]\s+(.*)$", ln)
+                            if m:
+                                strs.append(m.group(1))
+                if deob_files and deob_files[0].read_text(encoding="utf-8", errors="replace").strip():
+                    return SpecializedResult(
+                        tool=tid,
+                        ok=True,
+                        source=deob_files[0].read_text(encoding="utf-8", errors="replace"),
+                        disasm=disasm_txt,
+                        metadata={"recovered_strings": strs[:120]},
+                    )
+                if strs:
+                    return SpecializedResult(
+                        tool=tid,
+                        ok=True,
+                        source="\n".join(f"-- string: {s}" for s in strs[:120]) + "\n",
+                        disasm=disasm_txt,
+                        metadata={"recovered_strings": strs[:120], "partial": True},
+                    )
+                msg = (stderr_s or stdout_s).strip()[:400] or f"wynfuscate failed (exit {rc})"
+                return SpecializedResult(tool=tid, ok=False, error=msg)
+
             if tid == "moonveil":
-                import sys
+                env["MOONVEIL_OUT_DIR"] = str(tmp)
                 cmd = [sys.executable, str(PKG_DIR / "moonveil" / "moonveil_decompile.py"), str(inp), str(outp)]
-                proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
+                rc, stdout_s, stderr_s = _run_proc(cmd, env=env, timeout=timeout)
+                disasm_txt = ""
+                for dname in ("moonveil_disasm.txt", "moonveil_beta_disasm.txt"):
+                    df = tmp / dname
+                    if df.is_file():
+                        disasm_txt = df.read_text(encoding="utf-8", errors="replace")
+                        break
                 if outp.is_file() and outp.read_text(encoding="utf-8", errors="replace").strip():
                     text = outp.read_text(encoding="utf-8", errors="replace")
-                    disasm_f = tmp / "moonveil_disasm.txt"
-                    disasm_txt = disasm_f.read_text(encoding="utf-8", errors="replace") if disasm_f.is_file() else ""
                     return SpecializedResult(tool=tid, ok=True, source=text, disasm=disasm_txt)
-                # Fallback to recovered strings if devirtualization was partial
-                str_f = tmp / "moonveil_strings.txt"
-                if str_f.is_file():
-                    strs = [ln for ln in str_f.read_text(encoding="utf-8", errors="replace").splitlines() if not ln.startswith("--")]
-                    if strs:
-                        return SpecializedResult(
-                            tool=tid,
-                            ok=True,
-                            source="\n".join(f"-- string: {s}" for s in strs) + "\n",
-                            metadata={"recovered_strings": strs},
-                        )
-                msg = (proc.stderr or proc.stdout).strip()[:400] or f"moonveil failed (exit {proc.returncode})"
+                # Fallback to recovered strings (v1.4.x fallback or beta mode)
+                for sname in ("moonveil_strings.txt", "moonveil_beta_strings.txt"):
+                    str_f = tmp / sname
+                    if str_f.is_file():
+                        strs = [ln for ln in str_f.read_text(encoding="utf-8", errors="replace").splitlines() if not ln.startswith("--")]
+                        if strs:
+                            return SpecializedResult(
+                                tool=tid,
+                                ok=True,
+                                source="\n".join(f"-- string: {s}" for s in strs) + "\n",
+                                disasm=disasm_txt,
+                                metadata={"recovered_strings": strs},
+                            )
+                if disasm_txt.strip():
+                    return SpecializedResult(
+                        tool=tid,
+                        ok=True,
+                        source="-- MoonVeil beta disassembly recovered (see disasm)\n",
+                        disasm=disasm_txt,
+                    )
+                msg = (stderr_s or stdout_s).strip()[:400] or f"moonveil failed (exit {rc})"
                 return SpecializedResult(tool=tid, ok=False, error=msg)
 
             if tid == "luau_vm_v3":
-                import json, sys
+                import json
                 out_dir = tmp / "vm3_out"
                 cmd = [sys.executable, str(PKG_DIR / "luau_vm_v3" / "deobf_v3.py"), str(inp), "-o", str(out_dir)]
-                proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
+                rc, stdout_s, stderr_s = _run_proc(cmd, env=env, timeout=timeout)
                 cf = out_dir / "control_flow_lua54.lua"
                 rep = out_dir / "report_v3.json"
                 if not cf.is_file():
-                    msg = (proc.stderr or proc.stdout).strip()[:400] or f"luau_vm_v3 failed (exit {proc.returncode})"
+                    msg = (stderr_s or stdout_s).strip()[:400] or f"luau_vm_v3 failed (exit {rc})"
                     return SpecializedResult(tool=tid, ok=False, error=msg)
                 meta = json.loads(rep.read_text(encoding="utf-8")) if rep.is_file() else {}
                 text = cf.read_text(encoding="utf-8", errors="replace")

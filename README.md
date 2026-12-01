@@ -53,7 +53,7 @@ LUAU_EXECUTABLE=/path/to/luau python3 envlog.py script.luau
 - `--executor-name NAME`: Executor name returned by `identifyexecutor()` / `getexecutorname()` (default `"Wave"`)
 - `--deobf`: Apply static deobfuscation (auto-routing to specialized devirtualizers + generic simplification passes) before execution
 - `--deobf-only`: Run static deobfuscation only and emit simplified Luau source without executing
-- `--deobf-tool TOOL`: Force a specific specialized static deobfuscator (`auto`, `generic`, `moonsec`, `ib2`, `f77`, `prometheus`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `arcway`, `luau_vm_v3`)
+- `--deobf-tool TOOL`: Force a specific specialized static deobfuscator (`auto`, `generic`, `luraph`, `moonsec`, `moonsec_axom`, `ib2`, `ib2_axom`, `f77`, `prometheus`, `prom_axom`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `voltfuscator`, `wynfuscate`, `arcway`, `luau_vm_v3`)
 - `--list-deobfs`: List all integrated static deobfuscators and runtime availability
 - `--detect-obf`: Detect obfuscator watermarks/signatures without executing
 - `--no-rename`: Keep original confusable identifier names during `--deobf`/`--deobf-only`
@@ -152,8 +152,8 @@ SUMMARY	events=5	ops=665	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
 - `api_server.py` — Zero-dependency HTTP API and Web UI (`0.0.0.0:8000`, `--ttl 300` auto-stop, GitHub/Gist link resolution)
-- `deobf.py` — Obfuscator detector and static deobfuscation/routing orchestrator (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `77fuscator`, `PSU`, `Prometheus`, `Hercules`, `Clyde`, `Ironveil`, `SnowVeil`, `Arcway`, `WeAreDevs`, `LuaObfuscator`: auto-routes to specialized VM lifters in `deobfuscators/` and falls back to multi-pass static simplification, CFF unflattening, string/constant folding, and formatting)
-- `deobfuscators/` — Unified registry and 13 integrated static deobfuscators (`moonsec`, `ib2`, `f77`, `prometheus`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `arcway`, `luau_vm_v3`) plus shared Lua 5.1 AST & bytecode IR/lifter (`lua_ast.py`, `luac_lift.py`); see `deobfuscators/README.md`
+- `deobf.py` — Obfuscator detector and static deobfuscation/routing orchestrator (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `77fuscator`, `PSU`, `Prometheus`, `Hercules`, `Clyde`, `Ironveil`, `SnowVeil`, `Arcway`, `Voltfuscator`, `wYnFuscate`, `Boronide`, `Centurion`, `Fulcrum`, `SynapseXen`, `WeAreDevs`, `LuaObfuscator`: auto-routes to specialized VM lifters in `deobfuscators/` and falls back to multi-pass static simplification, CFF unflattening, string/constant folding, and formatting)
+- `deobfuscators/` — Unified registry and 19 integrated static/hybrid deobfuscators (`luraph`, `moonsec`, `moonsec_axom`, `ib2`, `ib2_axom`, `f77`, `prometheus`, `prom_axom`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `voltfuscator`, `wynfuscate`, `arcway`, `luau_vm_v3`) plus shared Lua 5.1 AST & bytecode IR/lifter (`lua_ast.py`, `luac_lift.py`, `_vendor/`); see `deobfuscators/README.md`
 - `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
 - `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
 - `executor.luau` — Virtual executor (UNC) globals and in-memory filesystem (enabled by default)

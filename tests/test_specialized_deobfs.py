@@ -40,15 +40,20 @@ class SpecializedDeobfTests(unittest.TestCase):
     def test_registry_and_aliases(self) -> None:
         tools = {t["id"]: t for t in list_deobfuscators(luau_bin=resolve_luau())}
         self.assertEqual(len(tools), len(TOOL_REGISTRY))
+        self.assertEqual(len(TOOL_REGISTRY), 19)
         for expected in (
-            "moonsec", "ib2", "f77", "prometheus", "promdeobf", "clyde",
-            "hercules", "ironveil", "luaobfuscator", "moonveil", "snowveil",
-            "arcway", "luau_vm_v3",
+            "luraph", "moonsec", "moonsec_axom", "ib2", "ib2_axom", "f77",
+            "prometheus", "prom_axom", "promdeobf", "clyde", "hercules",
+            "ironveil", "luaobfuscator", "moonveil", "snowveil",
+            "voltfuscator", "wynfuscate", "arcway", "luau_vm_v3",
         ):
             self.assertIn(expected, tools)
         self.assertEqual(normalize_tool_name("IronBrew2"), "ib2")
         self.assertEqual(normalize_tool_name("77fuscator"), "f77")
         self.assertEqual(normalize_tool_name("MoonSec-V3"), "moonsec")
+        self.assertEqual(normalize_tool_name("luraph_v15"), "luraph")
+        self.assertEqual(normalize_tool_name("volt"), "voltfuscator")
+        self.assertEqual(normalize_tool_name("wyn"), "wynfuscate")
 
     def test_envlog_list_deobfs_cli(self) -> None:
         p_txt = subprocess.run(
@@ -56,9 +61,11 @@ class SpecializedDeobfTests(unittest.TestCase):
             capture_output=True, text=True, timeout=15,
         )
         self.assertEqual(p_txt.returncode, 0, p_txt.stderr)
+        self.assertIn("luraph", p_txt.stdout)
         self.assertIn("moonsec", p_txt.stdout)
         self.assertIn("ib2", p_txt.stdout)
         self.assertIn("f77", p_txt.stdout)
+        self.assertIn("voltfuscator", p_txt.stdout)
 
         p_json = subprocess.run(
             [sys.executable, str(ROOT / "envlog.py"), "--list-deobfs", "--json"],
@@ -66,7 +73,76 @@ class SpecializedDeobfTests(unittest.TestCase):
         )
         self.assertEqual(p_json.returncode, 0, p_json.stderr)
         data = json.loads(p_json.stdout)
-        self.assertEqual(len(data["deobfuscators"]), 13)
+        self.assertEqual(len(data["deobfuscators"]), len(TOOL_REGISTRY))
+
+    def test_detection_priority_and_stripped_headers(self) -> None:
+        # ChaoticEvil/LuaObfuscator prologue must beat stripped IB2 and Prometheus
+        ce = (
+            'local v0=string.char;local v1=string.byte;local v2=string.sub;'
+            'local v3=bit32 or bit ;local v4=v3.bxor;local v5=table.concat;'
+            'local v6=table.insert;local function v7(v24,v25) return v4(1,2) end; '
+            'local math_ldexp = math.ldexp; local gf = getfenv; '
+            + 'local s = "\\065\\066\\067"; ' * 120
+        )
+        cands_ce = detect_specialized_tools(ce)
+        self.assertEqual(cands_ce[0], "luaobfuscator")
+
+        # Stripped IronBrew2 without watermark
+        ib2_stripped = (
+            'local b=string.byte;local c=string.char;local l=math.ldexp;local g=getfenv;'
+            + ("x=1;" * 500)
+        )
+        self.assertIn("ib2", detect_specialized_tools(ib2_stripped))
+        self.assertIn("IronBrew2", detect_obfuscator(ib2_stripped).obfuscators)
+
+        # Stripped Prometheus decimal-escaped table header
+        prom_stripped = 'return(function(...)local a={"\\065\\066\\067"};' + ("b=1;" * 500) + "end)()"
+        self.assertIn("prometheus", detect_specialized_tools(prom_stripped))
+        self.assertIn("Prometheus", detect_obfuscator(prom_stripped).obfuscators)
+
+        # Voltfuscator & wYnFuscate detectors
+        volt = "-- Voltfuscator v8.1\n" + ("local x = a % 65521 + b % 2147483647\n" * 60)
+        self.assertIn("voltfuscator", detect_specialized_tools(volt))
+        self.assertIn("Voltfuscator", detect_obfuscator(volt).obfuscators)
+        wyn = "-- wYnFuscate 1.4\n" + ("local t = {1,2,3}\n" * 80)
+        self.assertIn("wynfuscate", detect_specialized_tools(wyn))
+        self.assertIn("wYnFuscate", detect_obfuscator(wyn).obfuscators)
+
+        # Large Luraph VM shape triggers luraph, while short LPH_ snippet stays generic
+        lph_vm = "-- This file was protected using Luraph Obfuscator v15.1\n" + ("local a = 1\n" * 200)
+        self.assertIn("luraph", detect_specialized_tools(lph_vm))
+        self.assertEqual(detect_specialized_tools("-- LPH_NO_VIRTUALIZE\nprint(1)"), [])
+
+    def test_prometheus_format_unprintable_regression(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        p = subprocess.run(
+            [
+                "node",
+                "-e",
+                "const f=require('./deobfuscators/prometheus/src/lua/format');"
+                "const out=f.formatString('caf\\u00e9');"
+                "if(typeof out!=='string'||!out.includes('caf'))process.exit(2);",
+            ],
+            cwd=str(ROOT),
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # Ensure UNPRINTABLE_POINTS typo stays fixed
+        fmt_js = (ROOT / "deobfuscators" / "prometheus" / "src" / "lua" / "format.js").read_text(encoding="utf-8")
+        self.assertNotIn("UNPRINTABLE_POINTS", fmt_js)
+        self.assertIn("UNPRINTABLE.has(", fmt_js)
+
+    def test_luaobfuscator_python_roundtrip(self) -> None:
+        sample = (
+            "-- Obfuscated using LuaObfuscator.com\n"
+            "local v0 = string.char; local v1 = string.byte\n"
+            "local x = 40 + 2\n"
+            "print(x)\n"
+        )
+        r = run_deobfuscator("luaobfuscator", sample, timeout=15)
+        self.assertTrue(r.ok, r.error)
+        self.assertIn("print(x)", r.source)
 
     def test_moonsec_v3_factorial_and_closure_parity(self) -> None:
         luau = resolve_luau()

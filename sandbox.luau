@@ -4397,7 +4397,40 @@ function sandbox.create(opts: SandboxOptions?)
 			end
 			return getService(nm)
 		end,
+		service = function(self: any, name: string): any
+			if self ~= game then
+				error("Expected ':' not '.' calling member function service", 0)
+			end
+			local nm = tostring(name)
+			if not KNOWN_SERVICES[nm] then
+				error(`'{nm}' is not a valid Service name`, 0)
+			end
+			return getService(nm)
+		end,
+		getService = function(self: any, name: string): any
+			if self ~= game then
+				error("Expected ':' not '.' calling member function getService", 0)
+			end
+			local nm = tostring(name)
+			if not KNOWN_SERVICES[nm] then
+				error(`'{nm}' is not a valid Service name`, 0)
+			end
+			return getService(nm)
+		end,
 		FindService = function(_self: any, name: string): any
+			local nm = tostring(name)
+			if serviceCache[nm] then
+				return serviceCache[nm]
+			end
+			if KNOWN_SERVICES[nm] then
+				return getService(nm)
+			end
+			if DEFAULTS.hasClass(nm) then
+				return nil
+			end
+			error(`'{nm}' is not a valid Service name`, 0)
+		end,
+		findService = function(_self: any, name: string): any
 			local nm = tostring(name)
 			if serviceCache[nm] then
 				return serviceCache[nm]
