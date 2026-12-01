@@ -289,14 +289,56 @@ def _parse_int(val: Any, default: int, *, choices: tuple[int, ...] | None = None
     return num
 
 
-def execute_envlog(
+_NIL_OR_INDEX_ERR_RE = re.compile(r"attempt to (?:call|index) a? ?nil\b", re.IGNORECASE)
+_EXEC_METHOD_ERR_RE = re.compile(r"(?:HttpGet|HttpPost|HttpGetAsync|HttpPostAsync|GetObjects)", re.IGNORECASE)
+_EXEC_HINT_RE = re.compile(
+    r"\b(?:getgenv|getrenv|gethui|getrawmetatable|setrawmetatable|setreadonly|isreadonly|"
+    r"hookfunction|hookmetamethod|newcclosure|clonefunction|checkcaller|identifyexecutor|"
+    r"getexecutorname|cloneref|Drawing|crypt|writefile|readfile|appendfile|makefolder|"
+    r"request|http_request|setclipboard|fireclickdetector|firetouchinterest|firesignal|"
+    r"getconnections|getnilinstances|getgc|sethiddenproperty|gethiddenproperty|"
+    r"queue_on_teleport|HttpGet|HttpPost|GetObjects|syn|LPH_[A-Z_]+)\b"
+)
+
+
+def resolve_env_mode(opts: dict[str, Any]) -> str:
+    env_raw = opts.get("env")
+    if isinstance(env_raw, str) and env_raw.strip():
+        low = env_raw.strip().lower()
+        if low in ("auto", "client-first", "safe"):
+            return "auto"
+        if low in ("client", "no-executor", "roblox", "sandbox"):
+            return "client"
+        if low in ("executor", "exec", "unc"):
+            return "executor"
+    exec_raw = opts.get("executor")
+    if exec_raw is not None and exec_raw != "":
+        return "executor" if _parse_bool(exec_raw, False) else "client"
+    return "auto"
+
+
+def _looks_like_missing_executor_api(runtime_error: str | None) -> bool:
+    if not runtime_error:
+        return False
+    return bool(_NIL_OR_INDEX_ERR_RE.search(runtime_error) or _EXEC_METHOD_ERR_RE.search(runtime_error))
+
+
+def _has_executor_hint(raw_source: bytes, runtime_error: str | None) -> bool:
+    if runtime_error and _EXEC_METHOD_ERR_RE.search(runtime_error):
+        return True
+    text = raw_source.decode("utf-8", errors="ignore")
+    return bool(_EXEC_HINT_RE.search(text))
+
+
+def _run_envlog_once(
     raw_source: bytes,
     *,
     luau_bin: str,
     mode: str = "pseudo",
-    executor: bool = True,
+    executor: bool = False,
     executor_name: str = "Wave",
     strict_members: bool = False,
+    trace_stdlib: bool = False,
     deobf: bool = False,
     deobf_only: bool = False,
     deobf_tool: str | None = None,
@@ -319,6 +361,8 @@ def execute_envlog(
         cmd.extend(["--executor-name", executor_name])
     if strict_members:
         cmd.append("--strict-members")
+    if trace_stdlib:
+        cmd.append("--trace-stdlib")
     if log_reads:
         cmd.append("--log-reads")
     if log_unknown:
@@ -431,9 +475,101 @@ def execute_envlog(
         "load_error": load_error,
         "runtime_error": runtime_error,
         "timed_out": bool(parsed.get("timed_out")),
+        "env_used": "executor" if executor else "client",
+        "executor": bool(executor),
+        "trace_stdlib": bool(trace_stdlib),
     }
     if "deobf" in parsed:
         res["deobf"] = parsed["deobf"]
+    return res
+
+
+def execute_envlog(
+    raw_source: bytes,
+    *,
+    luau_bin: str,
+    mode: str = "pseudo",
+    env: str | None = None,
+    executor: bool | None = None,
+    executor_name: str = "Wave",
+    strict_members: bool = False,
+    trace_stdlib: bool = False,
+    deobf: bool = False,
+    deobf_only: bool = False,
+    deobf_tool: str | None = None,
+    detect_obf: bool = False,
+    log_reads: bool = False,
+    log_unknown: bool = False,
+    filter_kinds: str = "",
+    budget: float = 2e8,
+    timeout: float = 15.0,
+    opt: int = 1,
+    no_rename: bool = False,
+) -> dict[str, Any]:
+    if env is not None:
+        env_mode = env
+    elif executor is not None:
+        env_mode = "executor" if executor else "client"
+    else:
+        env_mode = "auto"
+
+    m_low = (mode or "pseudo").strip().lower()
+    is_static = detect_obf or m_low == "detect" or deobf_only or m_low == "deobf-only"
+    use_exec_first = env_mode == "executor"
+
+    res = _run_envlog_once(
+        raw_source,
+        luau_bin=luau_bin,
+        mode=mode,
+        executor=use_exec_first,
+        executor_name=executor_name,
+        strict_members=strict_members,
+        trace_stdlib=trace_stdlib,
+        deobf=deobf,
+        deobf_only=deobf_only,
+        deobf_tool=deobf_tool,
+        detect_obf=detect_obf,
+        log_reads=log_reads,
+        log_unknown=log_unknown,
+        filter_kinds=filter_kinds,
+        budget=budget,
+        timeout=timeout,
+        opt=opt,
+        no_rename=no_rename,
+    )
+
+    if (
+        not is_static
+        and env_mode == "auto"
+        and not res.get("ok")
+        and res.get("load_error") is None
+        and _looks_like_missing_executor_api(res.get("runtime_error"))
+    ):
+        fallback = _run_envlog_once(
+            raw_source,
+            luau_bin=luau_bin,
+            mode=mode,
+            executor=True,
+            executor_name=executor_name,
+            strict_members=strict_members,
+            trace_stdlib=trace_stdlib,
+            deobf=deobf,
+            deobf_only=deobf_only,
+            deobf_tool=deobf_tool,
+            detect_obf=detect_obf,
+            log_reads=log_reads,
+            log_unknown=log_unknown,
+            filter_kinds=filter_kinds,
+            budget=budget,
+            timeout=timeout,
+            opt=opt,
+            no_rename=no_rename,
+        )
+        if fallback.get("ok") or _has_executor_hint(raw_source, res.get("runtime_error")):
+            res = fallback
+
+    if not is_static:
+        res["env_requested"] = env_mode
     return res
 
 
@@ -550,7 +686,14 @@ print(p.Name, p.Size.X)</textarea>
             <option value="detect">detect obfuscator</option>
           </select>
         </label>
-        <label class="opt"><input type="checkbox" id="chkExecutor" checked /> Executor globals</label>
+        <label class="opt">Env
+          <select id="envSelect" style="width:auto;padding:5px 8px;">
+            <option value="auto" selected>auto (client first)</option>
+            <option value="client">client (--no-executor)</option>
+            <option value="executor">executor (--executor)</option>
+          </select>
+        </label>
+        <label class="opt"><input type="checkbox" id="chkTraceStdlib" /> Trace stdlib</label>
         <label class="opt"><input type="checkbox" id="chkStrict" /> Strict members</label>
         <button class="primary" id="runBtn" type="button">Run envlog</button>
       </div>
@@ -564,16 +707,16 @@ print(p.Name, p.Size.X)</textarea>
 
     <div class="card">
       <h2>API Tutorial</h2>
-      <p class="muted">Endpoint: <code>POST {esc_base}/run</code> (also accepts <code>GET /run?url=...</code> or plain text body)</p>
+      <p class="muted">Endpoint: <code>POST {esc_base}/run</code> (defaults to <code>env="auto"</code>: runs clean Roblox client mode <code>--no-executor</code> first so executor blacklists don't fire, falling back to executor mode only on missing executor APIs. Pass <code>"env":"client"</code> or <code>"env":"executor"</code> to force either, and <code>"trace_stdlib":true</code> to trace stdlib decoders under <code>debug.info</code> <code>[C]</code> masking.)</p>
       <pre><code># 1. Send inline Luau script (JSON)
 curl -sS -X POST "{esc_base}/run" \\
   -H "Content-Type: application/json" \\
   -d '{{"script":"local p=Instance.new(\\"Part\\") p.Parent=workspace print(p.Name)"}}'
 
-# 2. Send a GitHub / raw / Gist link
+# 2. Send a GitHub / raw / Gist link (client mode + stdlib decoder tracing)
 curl -sS -X POST "{esc_base}/run" \\
   -H "Content-Type: application/json" \\
-  -d '{{"url":"https://github.com/owner/repo/blob/main/script.luau"}}'
+  -d '{{"url":"https://github.com/owner/repo/blob/main/script.luau","env":"client","trace_stdlib":true}}'
 
 # 3. Get plain text output directly (?format=text)
 curl -sS -X POST "{esc_base}/run?format=text" \\
@@ -637,7 +780,8 @@ curl -sS -X POST "{esc_base}/run?format=text" \\
       statusLine.textContent = 'Running...';
       const payload = {{
         mode: document.getElementById('modeSelect').value,
-        executor: document.getElementById('chkExecutor').checked,
+        env: document.getElementById('envSelect').value,
+        trace_stdlib: document.getElementById('chkTraceStdlib').checked,
         strict_members: document.getElementById('chkStrict').checked,
       }};
       if (inputMode === 'url') {{
@@ -652,8 +796,9 @@ curl -sS -X POST "{esc_base}/run?format=text" \\
           body: JSON.stringify(payload),
         }});
         const data = await res.json();
+        const envTag = data.env_used ? (' [' + data.env_used + ']') : '';
         statusLine.textContent = res.ok
-          ? (data.ok ? 'OK' : 'Completed with script error')
+          ? ((data.ok ? 'OK' : 'Completed with script error') + envTag)
           : ('HTTP ' + res.status + ': ' + (data.error || 'error'));
         outBox.textContent = data.output !== undefined ? data.output : JSON.stringify(data, null, 2);
       }} catch (err) {{
@@ -752,6 +897,8 @@ class EnvlogRequestHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "status": "running",
+                    "default_env": "auto",
+                    "supported_envs": ["auto", "client", "executor"],
                     "luau": self.server.luau_bin,
                     "ttl_seconds": self.server.ttl_seconds,
                     "uptime_seconds": round(time.monotonic() - self.server.started_at, 2),
@@ -942,13 +1089,15 @@ class EnvlogRequestHandler(BaseHTTPRequestHandler):
             deobf_tool = str(deobf_tool).strip() or None
 
         try:
+            env_mode = resolve_env_mode(opts)
             result = execute_envlog(
                 script_bytes,
                 luau_bin=self.server.luau_bin,
                 mode=mode,
-                executor=_parse_bool(opts.get("executor"), True),
+                env=env_mode,
                 executor_name=str(opts.get("executor_name") or "Wave"),
                 strict_members=_parse_bool(opts.get("strict_members", opts.get("strict")), False),
+                trace_stdlib=_parse_bool(opts.get("trace_stdlib", opts.get("traceStdlib")), False),
                 deobf=_parse_bool(opts.get("deobf"), False),
                 deobf_only=_parse_bool(opts.get("deobf_only"), False),
                 deobf_tool=deobf_tool,

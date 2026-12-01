@@ -89,12 +89,13 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("-O", "--opt", type=int, choices=(0, 1, 2), default=1, help="Luau compiler optimization level (default: 1)")
     ap.add_argument("--json", action="store_true", help="Emit structured JSON output to stdout")
     ap.add_argument("--raw", action="store_true", help="Emit only raw print/warn values")
-    ap.add_argument("--filter", default="", help="Comma-separated event kinds to display (e.g. create,set,call,getservice,print,warn)")
+    ap.add_argument("--filter", default="", help="Comma-separated event kinds to display (e.g. create,set,call,getservice,print,warn,stdlib)")
     ap.add_argument("--log-reads", action="store_true", help="Also log Instance property reads")
     ap.add_argument("--log-unknown", action="store_true", help="Include unknown Instance property accesses in SUMMARY")
     ap.add_argument("--no-summary", action="store_true", help="Suppress SUMMARY output on stderr")
     ap.add_argument("--strict-exit", action="store_true", help="Exit with code 1 if the script throws a runtime error")
     ap.add_argument("--strict-members", action="store_true", help="Error on unknown Instance member accesses (Roblox strict mode)")
+    ap.add_argument("--trace-stdlib", action="store_true", help="Wrap key stdlib decoders (string.char/sub, table.concat/unpack, tostring, tonumber, select) under debug.info [C] masking and log decoded constants")
     exec_group = ap.add_mutually_exclusive_group()
     exec_group.add_argument("--executor", dest="executor", action="store_true", help="Enable Roblox executor (UNC) globals and in-memory virtual FS (default)")
     exec_group.add_argument("--no-executor", dest="executor", action="store_false", help="Run in standard Roblox client mode without executor globals")
@@ -247,6 +248,7 @@ def run_envlog(args: argparse.Namespace) -> int:
                     f"\tmarker = {encode_luau_str(marker)},",
                     f"\texecutor = {'true' if args.executor else 'false'},",
                     f"\texecutorName = {encode_luau_str(args.executor_name)},",
+                    f"\ttraceStdlib = {'true' if getattr(args, 'trace_stdlib', False) else 'false'},",
                     "}",
                     "",
                 ]

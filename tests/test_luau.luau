@@ -963,6 +963,75 @@ do
 		]],
 	})
 	check(rParity.ok and rParity.rawPrints[1] == "parity_ok", `Roblox parity failed: {tostring(rParity.runtimeError)}`)
+
+	-- 24. traceStdlib under debug.info("[C]", -1) provenance check + client-mode isolation
+	local rTrace = runTarget({
+		executor = false,
+		traceStdlib = true,
+		source = [[
+			-- Verify no executor globals leak in client mode
+			assert(getgenv == nil and hookfunction == nil and newcclosure == nil and writefile == nil)
+
+			-- Host library provenance oracle check across traced stdlib hooks
+			local expected = {
+				{ string.char, "char" },
+				{ string.sub, "sub" },
+				{ table.concat, "concat" },
+				{ table.unpack, "unpack" },
+				{ unpack, "unpack" },
+				{ tostring, "tostring" },
+				{ tonumber, "tonumber" },
+				{ select, "select" },
+				{ loadstring, "loadstring" },
+				{ debug.info, "info" },
+			}
+			for _, item in expected do
+				local s, l, n, a, v, f = debug.info(item[1], "slnaf")
+				assert(s == "[C]", "expected [C], got " .. tostring(s))
+				assert(l == -1, "expected -1, got " .. tostring(l))
+				assert(n == item[2], "expected name " .. item[2] .. ", got " .. tostring(n))
+				assert(a == 0 and v == true)
+				assert(rawequal(f, item[1]), "identity mismatch for " .. item[2])
+			end
+
+			local function userFn() end
+			local us, ul = debug.info(userFn, "sl")
+			assert(us ~= "[C]" and type(ul) == "number" and ul > 0)
+
+			assert(table.isfrozen(string) and table.isfrozen(table))
+
+			-- xpcall frame provenance on traced stdlib failure
+			local caughtSrc, caughtLine, caughtFn
+			local okSub = xpcall(string.sub, function()
+				caughtSrc, caughtLine, caughtFn = debug.info(2, "slf")
+			end, {} :: any, 1)
+			assert(not okSub)
+			assert(caughtSrc == "[C]" and caughtLine == -1 and rawequal(caughtFn, string.sub))
+
+			-- Actual stdlib decoding & dynamic chunk logging
+			local a = string.char(68, 69, 67, 79, 68, 69, 68)
+			local b = table.concat({ "Pl", "ay", "ers" })
+			local c = string.sub("prefix_SecretToken_suffix", 8, 18)
+			local chunk = assert(loadstring("return 21 * 2"))
+			assert(chunk() == 42)
+			assert(tonumber("42") == 42 and tostring(42) == "42" and select("#", unpack({ 10, nil, 30 })) == 3)
+			print(a, b, c)
+		]],
+	})
+	check(rTrace.ok and rTrace.rawPrints[1] == "DECODED\tPlayers\tSecretToken", `traceStdlib failed: {tostring(rTrace.runtimeError)}`)
+	local sawChar = false
+	local sawConcat = false
+	local sawSub = false
+	local sawLoad = false
+	for _, ev in rTrace.events do
+		if ev.kind == "stdlib" then
+			if string.find(ev.text, 'string.char -> "DECODED"', 1, true) then sawChar = true end
+			if string.find(ev.text, 'table.concat -> "Players"', 1, true) then sawConcat = true end
+			if string.find(ev.text, 'string.sub -> "SecretToken"', 1, true) then sawSub = true end
+			if string.find(ev.text, 'loadstring("return 21 * 2")', 1, true) then sawLoad = true end
+		end
+	end
+	check(sawChar and sawConcat and sawSub and sawLoad, "traceStdlib missing expected stdlib decode events")
 end
 
 print(`ALL LUAU TESTS PASSED ({passed} checks)`)

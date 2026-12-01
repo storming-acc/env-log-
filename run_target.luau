@@ -19,6 +19,7 @@ export type RunOptions = {
 	marker: string?,
 	executor: boolean?,
 	executorName: string?,
+	traceStdlib: boolean?,
 }
 
 export type RunResult = {
@@ -103,6 +104,17 @@ local function runTarget(opts: RunOptions): RunResult
 	local baseEpoch = os.time()
 	local startClock = os.clock()
 	local simTime = 0
+
+	local stdlibCount = 0
+	local MAX_STDLIB_EVENTS = 500
+	local stdlibSeen: { [string]: boolean } = {}
+	local function logStdlib(text: string)
+		if stdlibCount < MAX_STDLIB_EVENTS and not stdlibSeen[text] then
+			stdlibSeen[text] = true
+			stdlibCount += 1
+			env.ev("stdlib", text)
+		end
+	end
 
 	local function currentTick(): number
 		env.charge(5)
@@ -580,6 +592,13 @@ local function runTarget(opts: RunOptions): RunResult
 		if type(code) ~= "string" then
 			error("invalid argument #1 to 'loadstring' (string expected, got " .. env.typeof_fn(code) .. ")", 0)
 		end
+		if opts.traceStdlib then
+			if #code > 0 and #code <= 4096 then
+				logStdlib("loadstring(" .. env.fmtval(code) .. ")")
+			elseif #code > 4096 then
+				logStdlib("loadstring(" .. env.fmtval(string.sub(code, 1, 256)) .. " --[[+" .. tostring(#code - 256) .. " bytes]])")
+			end
+		end
 		if not rawLoadstring then
 			return nil, "loadstring is not available in this Luau runtime"
 		end
@@ -944,6 +963,82 @@ local function runTarget(opts: RunOptions): RunResult
 		return type(v)
 	end
 
+	local rawStringChar: any = string.char
+	local rawStringSub: any = string.sub
+	local rawTableConcat: any = table.concat
+	local rawTableUnpack: any = table.unpack
+	local rawTostring: any = tostring
+	local rawTonumber: any = tonumber
+	local rawSelect: any = select
+
+	local function forwardNative(origFn: any, ...: any): ...any
+		local packed: any = table.pack(pcall(origFn, ...))
+		if not packed[1] then
+			local msg = rawTostring(packed[2])
+			local clean = string.match(msg, "^.-:%d+: (.+)$")
+			error(clean or msg, 0)
+		end
+		return rawTableUnpack(packed, 2, packed.n)
+	end
+
+	local tracedChar: any = rawStringChar
+	local tracedSub: any = rawStringSub
+	local tracedConcat: any = rawTableConcat
+	local tracedUnpack: any = rawTableUnpack
+	local tracedTostring: any = rawTostring
+	local tracedTonumber: any = rawTonumber
+	local tracedSelect: any = rawSelect
+	local stringLib: any = cloneFrozen(string)
+	local tableLib: any = cloneFrozen(table)
+
+	if opts.traceStdlib then
+		tracedChar = function(...: any): any
+			local res = forwardNative(rawStringChar, ...)
+			if type(res) == "string" and #res >= 2 and #res <= 512 then
+				logStdlib("string.char -> " .. env.fmtval(res))
+			end
+			return res
+		end
+		tracedSub = function(...: any): any
+			local res = forwardNative(rawStringSub, ...)
+			local srcArg = if rawSelect("#", ...) >= 1 then rawSelect(1, ...) else nil
+			if type(res) == "string" and #res >= 4 and #res <= 256 and res ~= srcArg then
+				logStdlib("string.sub -> " .. env.fmtval(res))
+			end
+			return res
+		end
+		tracedConcat = function(...: any): any
+			local res = forwardNative(rawTableConcat, ...)
+			if type(res) == "string" and #res >= 2 and #res <= 512 then
+				logStdlib("table.concat -> " .. env.fmtval(res))
+			end
+			return res
+		end
+		tracedUnpack = function(...: any): ...any
+			return forwardNative(rawTableUnpack, ...)
+		end
+		tracedTostring = function(...: any): any
+			return forwardNative(rawTostring, ...)
+		end
+		tracedTonumber = function(...: any): any
+			return forwardNative(rawTonumber, ...)
+		end
+		tracedSelect = function(...: any): ...any
+			return forwardNative(rawSelect, ...)
+		end
+		local sClone = table.clone(string) :: { [string]: any }
+		sClone.char = tracedChar
+		sClone.sub = tracedSub
+		table.freeze(sClone)
+		stringLib = sClone
+
+		local tClone = table.clone(table) :: { [string]: any }
+		tClone.concat = tracedConcat
+		tClone.unpack = tracedUnpack
+		table.freeze(tClone)
+		tableLib = tClone
+	end
+
 	-- Populate strictly whitelisted sandbox globals
 	local safeBase: { [string]: any } = {
 		assert = assert,
@@ -962,12 +1057,12 @@ local function runTarget(opts: RunOptions): RunResult
 		rawget = safeRawget,
 		rawlen = safeRawlen,
 		rawset = safeRawset,
-		select = select,
-		tonumber = tonumber,
-		tostring = tostring,
+		select = tracedSelect,
+		tonumber = tracedTonumber,
+		tostring = tracedTostring,
 		type = safeType,
 		typeof = env.typeof_fn,
-		unpack = table.unpack,
+		unpack = tracedUnpack,
 		newproxy = safeNewproxy,
 		gcinfo = gcinfo,
 		collectgarbage = function(opt: string?): any
@@ -984,8 +1079,8 @@ local function runTarget(opts: RunOptions): RunResult
 		buffer = cloneFrozen(buffer),
 		coroutine = cloneFrozen(coroutine),
 		math = cloneFrozen(math),
-		string = cloneFrozen(string),
-		table = cloneFrozen(table),
+		string = stringLib,
+		table = tableLib,
 		utf8 = cloneFrozen(utf8),
 		vector = env.vector,
 		os = safeOs,
@@ -1074,6 +1169,15 @@ local function runTarget(opts: RunOptions): RunResult
 	env.cFuncNames[safeNewproxy] = "newproxy"
 	env.cFuncNames[safeLoadstring] = "loadstring"
 	env.cFuncNames[safeRequire] = "require"
+	if opts.traceStdlib then
+		env.cFuncNames[tracedChar] = "char"
+		env.cFuncNames[tracedSub] = "sub"
+		env.cFuncNames[tracedConcat] = "concat"
+		env.cFuncNames[tracedUnpack] = "unpack"
+		env.cFuncNames[tracedTostring] = "tostring"
+		env.cFuncNames[tracedTonumber] = "tonumber"
+		env.cFuncNames[tracedSelect] = "select"
+	end
 	env.cFuncNames[waitFn] = "wait"
 	env.cFuncNames[taskLib.spawn] = "spawn"
 	env.cFuncNames[taskLib.defer] = "defer"

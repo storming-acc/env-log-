@@ -344,9 +344,13 @@ function executor.install(ctx: ExecutorContext)
 			error(`invalid argument #1 to 'clonefunction' (function expected, got {env.typeof_fn(fn)})`, 0)
 		end
 		if iscclosureFn(fn) then
-			return function(...: any): ...any
+			local clonedC = function(...: any): ...any
 				return (fn :: (...any) -> ...any)(...)
 			end
+			if env.cFuncNames[fn] then
+				env.cFuncNames[clonedC] = env.cFuncNames[fn]
+			end
+			return clonedC
 		end
 		local factory = getCloneFactory()
 		local fnEnv = ctx.rawGetfenv(fn)

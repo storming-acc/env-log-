@@ -87,6 +87,7 @@ class EnvlogApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         data = json.loads(raw.decode("utf-8"))
         self.assertTrue(data["ok"])
+        self.assertEqual(data["default_env"], "auto")
         self.assertEqual(data["ttl_seconds"], 120.0)
         self.assertGreater(data["expires_in_seconds"], 0.0)
 
@@ -94,11 +95,92 @@ class EnvlogApiTests(unittest.TestCase):
         self.assertEqual(code_html, 200)
         html_str = raw_html.decode("utf-8")
         self.assertIn("envlog HTTP API", html_str)
+        self.assertIn('value="auto" selected', html_str)
+        self.assertIn("chkTraceStdlib", html_str)
         self.assertNotIn("127.0.0.1:8000", html_str)
 
         code_json, raw_json = self._req("/", headers={"Accept": "application/json"})
         self.assertEqual(code_json, 200)
         self.assertEqual(json.loads(raw_json.decode("utf-8"))["service"], "envlog-api")
+
+    def test_auto_client_first_executor_fallback_and_trace_stdlib(self) -> None:
+        # 1. Default env='auto' runs client mode first so executor blacklists do NOT fire
+        guard_script = (
+            'for _, name in {"getgenv", "getrenv", "hookfunction", "newcclosure", "writefile", "Drawing"} do\n'
+            '    if _G[name] ~= nil or getfenv()[name] ~= nil then error("executor detected: " .. name) end\n'
+            "end\n"
+            'local s, l = debug.info(string.char, "sl")\n'
+            'assert(s == "[C]" and l == -1)\n'
+            'print(string.char(79, 75, 95, 67, 76, 73, 69, 78, 84))\n'
+        )
+        c1, r1 = self._req(
+            "/run",
+            method="POST",
+            body=json.dumps({"script": guard_script, "trace_stdlib": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(c1, 200)
+        d1 = json.loads(r1.decode("utf-8"))
+        self.assertTrue(d1["ok"], msg=f"unexpected failure: {d1}")
+        self.assertEqual(d1["env_requested"], "auto")
+        self.assertEqual(d1["env_used"], "client")
+        self.assertFalse(d1["executor"])
+        self.assertTrue(d1["trace_stdlib"])
+        self.assertEqual(d1["raw_prints"], ["OK_CLIENT"])
+        self.assertTrue(any(e["kind"] == "stdlib" and "OK_CLIENT" in e["text"] for e in d1["events"]))
+
+        # 2. Default env='auto' automatically retries in executor mode when an executor global is called
+        exec_script = 'writefile("demo.txt", "val")\nprint(identifyexecutor(), readfile("demo.txt"))\n'
+        c2, r2 = self._req(
+            "/run",
+            method="POST",
+            body=json.dumps({"script": exec_script}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(c2, 200)
+        d2 = json.loads(r2.decode("utf-8"))
+        self.assertTrue(d2["ok"], msg=f"unexpected failure: {d2}")
+        self.assertEqual(d2["env_requested"], "auto")
+        self.assertEqual(d2["env_used"], "executor")
+        self.assertTrue(d2["executor"])
+        self.assertEqual(d2["raw_prints"], ["Wave\tval"])
+
+        # 3. Genuine client nil bug stays in client mode (no false fallback)
+        c3, r3 = self._req(
+            "/run",
+            method="POST",
+            body=json.dumps({"script": "local x = workspace:WaitForChild('Missing')\nx.NoMethod()\n"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(c3, 200)
+        d3 = json.loads(r3.decode("utf-8"))
+        self.assertFalse(d3["ok"])
+        self.assertEqual(d3["env_used"], "client")
+
+        # 4. Explicit env='client' prevents executor fallback even if executor APIs are called
+        c4, r4 = self._req(
+            "/run",
+            method="POST",
+            body=json.dumps({"script": exec_script, "env": "client"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(c4, 200)
+        d4 = json.loads(r4.decode("utf-8"))
+        self.assertFalse(d4["ok"])
+        self.assertEqual(d4["env_used"], "client")
+
+        # 5. Explicit executor=true forces executor mode
+        c5, r5 = self._req(
+            "/run",
+            method="POST",
+            body=json.dumps({"script": "print(getgenv == nil)", "executor": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(c5, 200)
+        d5 = json.loads(r5.decode("utf-8"))
+        self.assertTrue(d5["ok"])
+        self.assertEqual(d5["env_used"], "executor")
+        self.assertEqual(d5["raw_prints"], ["false"])
 
     def test_run_json_raw_plain_text_and_deobf(self) -> None:
         payload = json.dumps({
