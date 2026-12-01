@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,7 @@ from typing import Any
 PKG_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PKG_DIR.parent
 REPO_BIN_DIR = REPO_ROOT / "bin"
+REPO_LOCAL_BIN_DIR = REPO_BIN_DIR / "local"
 VENDOR_DIR = PKG_DIR / "_vendor"
 
 
@@ -34,7 +37,7 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
     "luraph": {
         "name": "Luraph (v14.x / v15.x)",
         "engine": "node+python+luau",
-        "description": "Hybrid Luau-AST + SCCP + live-VM Luraph v14/v15/v15.1/v15.2 devirtualizer & tracer",
+        "description": "Hybrid Luau-AST + SCCP + live-VM Luraph v14.7-v14.9 / v15 / v15.1 devirtualizer & tracer (best-effort on v15.2)",
     },
     "moonsec": {
         "name": "MoonSec V3",
@@ -177,8 +180,122 @@ def _exe_name(stem: str) -> str:
     return f"{stem}.exe" if os.name == "nt" else stem
 
 
+def is_android() -> bool:
+    if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+        return True
+    if os.environ.get("TERMUX_VERSION") or "com.termux" in os.environ.get("PREFIX", ""):
+        return True
+    return os.path.exists("/system/bin/linker64") or os.path.exists("/system/bin/linker")
+
+
+def _host_elf_machines() -> set[int] | None:
+    mach = platform.machine().lower()
+    if mach in ("x86_64", "amd64", "x64"):
+        return {0x3E}
+    if mach in ("aarch64", "arm64", "aarch64_be"):
+        # 32-bit Termux/ARM userland on a 64-bit kernel reports aarch64 in uname
+        if struct.calcsize("P") == 4:
+            return {0xB7, 0x28}
+        return {0xB7}
+    if mach.startswith("armv7") or mach.startswith("armv8") or mach in ("arm", "armhf", "armeabi-v7a"):
+        return {0x28}
+    if mach in ("i386", "i486", "i586", "i686", "x86", "ia32"):
+        return {0x03}
+    if mach == "riscv64":
+        return {0xF3}
+    return None
+
+
+def is_compatible_binary(path: str | Path) -> bool:
+    """Return True if `path` appears runnable on the current OS/arch/ABI."""
+    p = Path(path)
+    if not p.is_file():
+        return False
+    if os.environ.get("ENVLOG_SKIP_ARCH_CHECK") == "1":
+        return True
+    try:
+        with p.open("rb") as fh:
+            hdr = fh.read(65536)
+    except OSError:
+        return False
+
+    if not hdr:
+        return False
+    if hdr.startswith(b"#!"):
+        return True
+
+    # Windows PE executable
+    if hdr[:2] == b"MZ":
+        return os.name == "nt"
+    if os.name == "nt":
+        return p.suffix.lower() in (".exe", ".bat", ".cmd")
+
+    # Mach-O (macOS)
+    if hdr[:4] in (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+        return sys.platform == "darwin"
+
+    # ELF (Linux / Android / BSD)
+    if hdr[:4] == b"\x7fELF":
+        if sys.platform == "darwin" or len(hdr) < 64:
+            return False
+        ei_class = hdr[4]
+        ei_data = hdr[5]
+        if ei_class not in (1, 2) or ei_data not in (1, 2):
+            return False
+        endian = "<" if ei_data == 1 else ">"
+        e_machine = struct.unpack(endian + "H", hdr[18:20])[0]
+        allowed = _host_elf_machines()
+        if allowed is not None and e_machine not in allowed:
+            return False
+
+        if ei_class == 2:
+            e_phoff = struct.unpack(endian + "Q", hdr[32:40])[0]
+            e_phentsize, e_phnum = struct.unpack(endian + "HH", hdr[54:58])
+        else:
+            e_phoff = struct.unpack(endian + "I", hdr[28:32])[0]
+            e_phentsize, e_phnum = struct.unpack(endian + "HH", hdr[42:46])
+
+        if e_phoff and e_phentsize >= 32 and e_phnum > 0 and e_phoff + e_phnum * e_phentsize <= len(hdr):
+            for idx in range(e_phnum):
+                off = e_phoff + idx * e_phentsize
+                ph = hdr[off : off + e_phentsize]
+                p_type = struct.unpack(endian + "I", ph[0:4])[0]
+                if p_type == 3:  # PT_INTERP
+                    if ei_class == 2:
+                        p_offset = struct.unpack(endian + "Q", ph[8:16])[0]
+                        p_filesz = struct.unpack(endian + "Q", ph[32:40])[0]
+                    else:
+                        p_offset = struct.unpack(endian + "I", ph[4:8])[0]
+                        p_filesz = struct.unpack(endian + "I", ph[16:20])[0]
+                    if p_filesz > 0 and p_offset + p_filesz <= len(hdr):
+                        interp = hdr[p_offset : p_offset + p_filesz].split(b"\x00", 1)[0].decode("ascii", "replace")
+                        if interp and not os.path.exists(interp):
+                            return False
+        return True
+
+    return True
+
+
+def _search_path_compatible(names: tuple[str, ...]) -> str | None:
+    dirs: list[Path] = []
+    path_env = os.environ.get("PATH", "")
+    if path_env:
+        dirs.extend(Path(d) for d in path_env.split(os.pathsep) if d)
+    prefix = os.environ.get("PREFIX")
+    if prefix:
+        pbin = Path(prefix) / "bin"
+        if pbin not in dirs:
+            dirs.append(pbin)
+    for d in dirs:
+        for nm in names:
+            cand = d / nm
+            if cand.is_file() and is_compatible_binary(cand):
+                return _ensure_exec(cand)
+    return None
+
+
 def resolve_luau_binary(luau_bin: str | None = None, *, strict_env: bool = False) -> str | None:
-    """Resolve Luau CLI path: explicit arg -> LUAU_EXECUTABLE/LUAU_BIN -> vendored bin/ -> PATH."""
+    """Resolve Luau CLI path: explicit arg -> env -> bin/local -> compatible bin/ -> PATH."""
     if luau_bin:
         p = Path(luau_bin)
         if p.is_file():
@@ -202,15 +319,17 @@ def resolve_luau_binary(luau_bin: str | None = None, *, strict_env: bool = False
         if strict_env and env_key == "LUAU_EXECUTABLE":
             raise FileNotFoundError(f"LUAU_EXECUTABLE is not executable or not found: {env_cand}")
 
-    vendored = REPO_BIN_DIR / _exe_name("luau")
-    if vendored.is_file():
-        return _ensure_exec(vendored)
+    luau_exe = _exe_name("luau")
+    for candidate_dir in (REPO_LOCAL_BIN_DIR, REPO_BIN_DIR):
+        cand = candidate_dir / luau_exe
+        if cand.is_file() and is_compatible_binary(cand):
+            return _ensure_exec(cand)
 
-    return shutil.which(_exe_name("luau")) or shutil.which("luau")
+    return _search_path_compatible((luau_exe, "luau"))
 
 
 def resolve_luau_ast_binary(ast_bin: str | None = None, luau_bin: str | None = None) -> str | None:
-    """Resolve luau-ast path: explicit arg -> LUAU_AST_* env -> Luau sibling -> vendored bin/ -> PATH."""
+    """Resolve luau-ast path: explicit arg -> env -> Luau sibling -> bin/local -> compatible bin/ -> PATH."""
     ast_exe = _exe_name("luau-ast")
     for cand in (ast_bin, os.environ.get("LUAU_AST_EXECUTABLE"), os.environ.get("LUAU_AST_BIN")):
         if not cand:
@@ -225,14 +344,15 @@ def resolve_luau_ast_binary(ast_bin: str | None = None, luau_bin: str | None = N
     resolved_luau = resolve_luau_binary(luau_bin)
     if resolved_luau:
         sibling = Path(resolved_luau).parent / ast_exe
-        if sibling.is_file():
+        if sibling.is_file() and is_compatible_binary(sibling):
             return _ensure_exec(sibling)
 
-    vendored = REPO_BIN_DIR / ast_exe
-    if vendored.is_file():
-        return _ensure_exec(vendored)
+    for candidate_dir in (REPO_LOCAL_BIN_DIR, REPO_BIN_DIR):
+        cand = candidate_dir / ast_exe
+        if cand.is_file() and is_compatible_binary(cand):
+            return _ensure_exec(cand)
 
-    return shutil.which(ast_exe) or shutil.which("luau-ast")
+    return _search_path_compatible((ast_exe, "luau-ast"))
 
 
 def _find_luau(luau_bin: str | None = None) -> str | None:
@@ -473,7 +593,7 @@ def _run_proc(
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
-                pass
+                proc.kill()
         else:
             proc.kill()
         proc.communicate()
@@ -769,10 +889,13 @@ def try_auto_deobfuscate(
 
 __all__ = [
     "REPO_BIN_DIR",
+    "REPO_LOCAL_BIN_DIR",
     "SpecializedResult",
     "TOOL_ALIASES",
     "TOOL_REGISTRY",
     "detect_specialized_tools",
+    "is_android",
+    "is_compatible_binary",
     "list_deobfuscators",
     "normalize_tool_name",
     "resolve_luau_ast_binary",

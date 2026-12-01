@@ -10,7 +10,14 @@ import devirtv2jinterp as J
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import astcache as _ac
-LUAU_AST = _ac.find_luau_ast()
+LUAU_AST = None
+
+
+def _get_luau_ast():
+    global LUAU_AST
+    if not LUAU_AST:
+        LUAU_AST = _ac.find_luau_ast()
+    return LUAU_AST
 
 
 def findsignature(src):
@@ -25,7 +32,7 @@ def findsignature(src):
 
 
 def parse_ast(path):
-    r = subprocess.run([LUAU_AST, path], capture_output=True, timeout=120)
+    r = subprocess.run([_get_luau_ast(), path], capture_output=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError("luau-ast failed: %s" % r.stderr[:300])
     return json.loads(r.stdout.decode("utf-8", errors="surrogateescape"))

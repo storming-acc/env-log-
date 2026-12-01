@@ -11,7 +11,9 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_BIN = os.path.abspath(os.path.join(HERE, "..", "..", "..", "bin"))
+ENVLOG_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+REPO_BIN = os.path.join(ENVLOG_ROOT, "bin")
+REPO_LOCAL_BIN = os.path.join(REPO_BIN, "local")
 LOCAL_BIN = os.path.join(HERE, "..", "bin")
 BIN = LOCAL_BIN if os.path.exists(LOCAL_BIN) else REPO_BIN
 RUNTIME_DIR = os.path.join(HERE, "..", "runtime") if os.path.exists(os.path.join(HERE, "..", "runtime")) else HERE
@@ -38,50 +40,40 @@ def _ensure_exec(p):
             pass
     return p
 
+
+def _deob_resolvers():
+    if ENVLOG_ROOT not in sys.path:
+        sys.path.append(ENVLOG_ROOT)
+    from deobfuscators import is_compatible_binary, resolve_luau_ast_binary, resolve_luau_binary
+    return is_compatible_binary, resolve_luau_binary, resolve_luau_ast_binary
+
+
 def find_luau():
     exe = "luau.exe" if os.name == "nt" else "luau"
-    for env_key in ("LUAU_EXECUTABLE", "LUAU_BIN"):
-        cand = os.environ.get(env_key)
-        if cand:
-            if os.path.isfile(cand):
-                return _ensure_exec(cand)
-            resolved = shutil.which(cand)
-            if resolved:
-                return _ensure_exec(resolved)
-    for bindir in (LOCAL_BIN, REPO_BIN):
-        local = os.path.join(bindir, exe)
-        if os.path.isfile(local):
-            return _ensure_exec(local)
-    resolved = shutil.which(exe) or shutil.which("luau")
+    is_compat, resolve_luau, _ = _deob_resolvers()
+    local = os.path.join(LOCAL_BIN, exe)
+    if os.path.isfile(local) and is_compat(local):
+        return _ensure_exec(local)
+    resolved = resolve_luau()
     if resolved:
         return _ensure_exec(resolved)
-    sys.exit("luau not found: check bin/luau* or set LUAU_EXECUTABLE or put luau on PATH")
+    sys.exit(
+        "luau not found for this platform/architecture: "
+        "run 'python3 build_luau.py' or set LUAU_EXECUTABLE or put luau on PATH"
+    )
 
 
 def luau_ast():
     """Path of luau-ast (prints a file's AST as JSON; decode it as latin-1)."""
     exe = "luau-ast.exe" if os.name == "nt" else "luau-ast"
-    for env_key in ("LUAU_AST_EXECUTABLE", "LUAU_AST_BIN"):
-        cand = os.environ.get(env_key)
-        if cand:
-            if os.path.isfile(cand):
-                return _ensure_exec(cand)
-            resolved = shutil.which(cand)
-            if resolved:
-                return _ensure_exec(resolved)
-    luau_env = os.environ.get("LUAU_EXECUTABLE") or os.environ.get("LUAU_BIN")
-    if luau_env:
-        sibling = os.path.join(os.path.dirname(luau_env), exe)
-        if os.path.isfile(sibling):
-            return _ensure_exec(sibling)
-    for bindir in (LOCAL_BIN, REPO_BIN):
-        local = os.path.join(bindir, exe)
-        if os.path.isfile(local):
-            return _ensure_exec(local)
-    resolved = shutil.which(exe) or shutil.which("luau-ast")
+    is_compat, _, resolve_ast = _deob_resolvers()
+    local = os.path.join(LOCAL_BIN, exe)
+    if os.path.isfile(local) and is_compat(local):
+        return _ensure_exec(local)
+    resolved = resolve_ast()
     if resolved:
         return _ensure_exec(resolved)
-    return _ensure_exec(os.path.join(REPO_BIN, exe))
+    return ""
 
 
 AST_TIMEOUT = 120  # seconds; 1.7 MB scripts parse in seconds, this only guards a hung binary
@@ -93,8 +85,11 @@ def run_luau_ast(path):
     or hangs (previously: ENOENT surfaced as a confusing parse error, and a
     hung parse blocked the pipeline forever)."""
     exe = luau_ast()
-    if not os.path.isfile(exe):
-        raise RuntimeError("luau-ast not found: check bin/luau-ast* or set LUAU_AST_EXECUTABLE")
+    if not exe or not os.path.isfile(exe):
+        raise RuntimeError(
+            "luau-ast not found for this platform/architecture: "
+            "run 'python3 build_luau.py' or set LUAU_AST_EXECUTABLE"
+        )
     try:
         return subprocess.run([exe, path], capture_output=True, timeout=AST_TIMEOUT)
     except subprocess.TimeoutExpired:

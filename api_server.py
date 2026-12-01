@@ -64,7 +64,10 @@ def resolve_luau_binary() -> str:
     resolved = _resolve_luau_binary()
     if resolved:
         return resolved
-    raise RuntimeError("No Luau interpreter found (check bin/luau* or set LUAU_EXECUTABLE)")
+    raise RuntimeError(
+        "No compatible Luau interpreter found "
+        "(run 'python3 build_luau.py' or set LUAU_EXECUTABLE)"
+    )
 
 
 def _is_disallowed_ip(ip_str: str) -> bool:

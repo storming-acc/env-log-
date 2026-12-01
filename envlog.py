@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from deobf import deobfuscate, detect_obfuscator
-from deobfuscators import list_deobfuscators, normalize_tool_name, resolve_luau_binary
+from deobfuscators import is_android, list_deobfuscators, normalize_tool_name, resolve_luau_binary
 
 HERE = Path(__file__).resolve().parent
 
@@ -66,7 +66,10 @@ def find_luau() -> str:
     except FileNotFoundError as exc:
         sys.exit(f"error: {exc}")
     if not resolved:
-        sys.exit("error: no Luau interpreter found (check bin/luau* or set LUAU_EXECUTABLE=/path/to/luau)")
+        sys.exit(
+            "error: no compatible Luau interpreter found "
+            "(run 'python3 build_luau.py' or set LUAU_EXECUTABLE=/path/to/luau)"
+        )
     return resolved
 
 
@@ -256,9 +259,10 @@ def run_envlog(args: argparse.Namespace) -> int:
         )
 
         cmd = [luau, f"-O{args.opt}", str(entry)]
-        stdbuf = shutil.which("stdbuf")
-        if stdbuf:
-            cmd = [stdbuf, "-oL", *cmd]
+        if not is_android():
+            stdbuf = shutil.which("stdbuf")
+            if stdbuf:
+                cmd = [stdbuf, "-oL", *cmd]
 
         timed_out = False
         proc = subprocess.Popen(

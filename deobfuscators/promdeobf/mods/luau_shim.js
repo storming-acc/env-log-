@@ -5,25 +5,34 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+function _isCompat(p) {
+  try {
+    const { isCompatibleBinary } = require(path.resolve(__dirname, '..', '..', 'luraph', 'src', 'harness'));
+    return isCompatibleBinary(p);
+  } catch {
+    return fs.existsSync(p);
+  }
+}
+
 function resolveLuau() {
   const exe = process.platform === 'win32' ? 'luau.exe' : 'luau';
+  const repoLocalBin = path.resolve(__dirname, '..', '..', '..', 'bin', 'local', exe);
   const repoBin = path.resolve(__dirname, '..', '..', '..', 'bin', exe);
   const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  const cands = [
-    process.env.LUAU_EXECUTABLE,
-    process.env.LUAU_BIN,
-    process.env.MOONVEIL_LUAU,
-    repoBin,
-    exe,
-  ].filter(Boolean);
-  for (const cand of cands) {
+  if (process.env.PREFIX) {
+    const pbin = path.join(process.env.PREFIX, 'bin');
+    if (!pathDirs.includes(pbin)) pathDirs.push(pbin);
+  }
+
+  for (const envVal of [process.env.LUAU_EXECUTABLE, process.env.LUAU_BIN, process.env.MOONVEIL_LUAU]) {
+    if (!envVal) continue;
     let target = null;
-    if (fs.existsSync(cand)) {
-      target = cand;
-    } else if (!cand.includes('/') && !cand.includes('\\')) {
+    if (fs.existsSync(envVal)) {
+      target = envVal;
+    } else if (!envVal.includes('/') && !envVal.includes('\\')) {
       for (const dir of pathDirs) {
-        const p = path.join(dir, cand);
-        if (fs.existsSync(p)) { target = p; break; }
+        const p = path.join(dir, envVal);
+        if (fs.existsSync(p) && _isCompat(p)) { target = p; break; }
       }
     }
     if (target) {
@@ -32,6 +41,27 @@ function resolveLuau() {
         catch { try { fs.chmodSync(target, 0o755); } catch {} }
       }
       return target;
+    }
+  }
+
+  for (const cand of [repoLocalBin, repoBin]) {
+    if (_isCompat(cand)) {
+      if (process.platform !== 'win32') {
+        try { fs.accessSync(cand, fs.constants.X_OK); }
+        catch { try { fs.chmodSync(cand, 0o755); } catch {} }
+      }
+      return cand;
+    }
+  }
+
+  for (const dir of pathDirs) {
+    const p = path.join(dir, exe);
+    if (_isCompat(p)) {
+      if (process.platform !== 'win32') {
+        try { fs.accessSync(p, fs.constants.X_OK); }
+        catch { try { fs.chmodSync(p, 0o755); } catch {} }
+      }
+      return p;
     }
   }
   return exe;

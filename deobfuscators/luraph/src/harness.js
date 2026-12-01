@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
@@ -10,19 +11,116 @@ const http = require('http');
 const HERE = __dirname;
 const LOCAL_BIN = path.join(HERE, '..', 'bin');
 const REPO_BIN = path.join(HERE, '..', '..', '..', 'bin');
+const REPO_LOCAL_BIN = path.join(REPO_BIN, 'local');
 const BIN = fs.existsSync(LOCAL_BIN) ? LOCAL_BIN : REPO_BIN;
 
-// On Linux, run luau under a hard virtual-memory limit so a runaway trace
+function isAndroidTermux() {
+  if (process.platform === 'android') return true;
+  if (process.env.TERMUX_VERSION) return true;
+  if ((process.env.PREFIX || '').includes('com.termux')) return true;
+  return fs.existsSync('/system/bin/linker64') || fs.existsSync('/system/bin/linker');
+}
+
+function _hostElfMachines() {
+  const arch = os.arch();
+  if (arch === 'x64') return new Set([0x3e]);
+  if (arch === 'arm64') return new Set([0xb7]);
+  if (arch === 'arm') return new Set([0x28]);
+  if (arch === 'ia32') return new Set([0x03]);
+  if (arch === 'riscv64') return new Set([0xf3]);
+  return null;
+}
+
+function isCompatibleBinary(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return false;
+  let stat;
+  try { stat = fs.statSync(filePath); } catch { return false; }
+  if (!stat.isFile()) return false;
+  if (process.env.ENVLOG_SKIP_ARCH_CHECK === '1') return true;
+
+  let fd;
+  let hdr;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(65536);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    hdr = buf.subarray(0, n);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+  }
+
+  if (!hdr.length) return false;
+  if (hdr[0] === 0x23 && hdr[1] === 0x21) return true; // #! script
+
+  // Windows PE
+  if (hdr[0] === 0x4d && hdr[1] === 0x5a) return process.platform === 'win32';
+  if (process.platform === 'win32') return /\.(exe|bat|cmd)$/i.test(filePath);
+
+  // Mach-O
+  if (hdr.length >= 4) {
+    const m32 = hdr.readUInt32BE(0);
+    if (m32 === 0xfeedface || m32 === 0xcefaedfe || m32 === 0xfeedfacf || m32 === 0xcffaedfe || m32 === 0xcafebabe) {
+      return process.platform === 'darwin';
+    }
+  }
+
+  // ELF
+  if (hdr.length >= 4 && hdr[0] === 0x7f && hdr[1] === 0x45 && hdr[2] === 0x4c && hdr[3] === 0x46) {
+    if (process.platform === 'darwin' || hdr.length < 64) return false;
+    const eiClass = hdr[4];
+    const eiData = hdr[5];
+    if ((eiClass !== 1 && eiClass !== 2) || (eiData !== 1 && eiData !== 2)) return false;
+    const le = eiData === 1;
+    const u16 = off => le ? hdr.readUInt16LE(off) : hdr.readUInt16BE(off);
+    const u32 = off => le ? hdr.readUInt32LE(off) : hdr.readUInt32BE(off);
+    const u64 = off => Number(le ? hdr.readBigUInt64LE(off) : hdr.readBigUInt64BE(off));
+
+    const eMachine = u16(18);
+    const allowed = _hostElfMachines();
+    if (allowed && !allowed.has(eMachine)) return false;
+
+    const ePhoff = eiClass === 2 ? u64(32) : u32(28);
+    const ePhentsize = eiClass === 2 ? u16(54) : u16(42);
+    const ePhnum = eiClass === 2 ? u16(56) : u16(44);
+    if (ePhoff > 0 && ePhentsize >= 32 && ePhnum > 0 && ePhoff + ePhentsize * ePhnum <= hdr.length) {
+      for (let i = 0; i < ePhnum; i++) {
+        const off = ePhoff + i * ePhentsize;
+        const pType = u32(off);
+        if (pType === 3) { // PT_INTERP
+          const pOffset = eiClass === 2 ? u64(off + 8) : u32(off + 4);
+          const pFilesz = eiClass === 2 ? u64(off + 32) : u32(off + 16);
+          if (pFilesz > 0 && pOffset + pFilesz <= hdr.length) {
+            const raw = hdr.subarray(pOffset, pOffset + pFilesz);
+            const nul = raw.indexOf(0);
+            const interp = raw.subarray(0, nul === -1 ? raw.length : nul).toString('ascii');
+            if (interp && !fs.existsSync(interp)) return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  return true;
+}
+
+// On desktop Linux, run luau under a hard virtual-memory limit so a runaway trace
 // (a loop that balloons the capture tables/buffers) dies with a clean ENOMEM
 // instead of being OOM-killed and taking the whole service down with a 502.
 // Default 4 GB stays under a typical 6 GB service cgroup with room for node+python.
-// DEOB_LUAU_MEM_KB=0 disables it. No-op off Linux (Windows/mac have RAM to spare).
+// Disabled on Android/Termux (no /bin/bash and RLIMIT_AS breaks Android mmap) or
+// when DEOB_LUAU_MEM_KB=0.
 function luauCmd(luau, args) {
   const memKb = process.env.DEOB_LUAU_MEM_KB || '4194304';
-  if (process.platform === 'linux' && memKb !== '0') {
-    const q = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
-    const line = `ulimit -v ${parseInt(memKb, 10)} 2>/dev/null; exec ${[luau, ...args].map(q).join(' ')}`;
-    return ['/bin/bash', ['-c', line]];
+  if (process.platform === 'linux' && !isAndroidTermux() && memKb !== '0') {
+    const shell = ['/bin/bash', '/bin/sh'].find(s => fs.existsSync(s));
+    if (shell) {
+      const q = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
+      const line = `ulimit -v ${parseInt(memKb, 10)} 2>/dev/null; exec ${[luau, ...args].map(q).join(' ')}`;
+      return [shell, ['-c', line]];
+    }
   }
   return [luau, args];
 }
@@ -53,24 +151,33 @@ function _ensureExec(p) {
   return p;
 }
 
-let _luauExe = null;
+function _pathDirs() {
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  if (process.env.PREFIX) {
+    const pbin = path.join(process.env.PREFIX, 'bin');
+    if (!dirs.includes(pbin)) dirs.push(pbin);
+  }
+  return dirs;
+}
+
 function findLuau() {
-  if (_luauExe) return _ensureExec(_luauExe);
   const exe = process.platform === 'win32' ? 'luau.exe' : 'luau';
   for (const envKey of ['LUAU_EXECUTABLE', 'LUAU_BIN']) {
     const envVal = process.env[envKey];
-    if (envVal && fs.existsSync(envVal)) { _luauExe = _ensureExec(envVal); return _luauExe; }
+    if (envVal && fs.existsSync(envVal)) return _ensureExec(envVal);
   }
-  for (const dir of [LOCAL_BIN, REPO_BIN]) {
+  for (const dir of [LOCAL_BIN, REPO_LOCAL_BIN, REPO_BIN]) {
     const local = path.join(dir, exe);
-    if (fs.existsSync(local)) { _luauExe = _ensureExec(local); return _luauExe; }
+    if (isCompatibleBinary(local)) return _ensureExec(local);
   }
-  const pathEnv = process.env.PATH || '';
-  for (const d of pathEnv.split(path.delimiter)) {
+  for (const d of _pathDirs()) {
     const p = path.join(d, exe);
-    if (fs.existsSync(p)) { _luauExe = _ensureExec(p); return _luauExe; }
+    if (isCompatibleBinary(p)) return _ensureExec(p);
   }
-  throw new Error('luau not found: check bin/luau* or set LUAU_EXECUTABLE or put luau on PATH');
+  throw new Error(
+    `luau not found for ${process.platform}/${os.arch()}: ` +
+    'run "python3 build_luau.py" (into bin/local/) or set LUAU_EXECUTABLE'
+  );
 }
 
 function luauAst() {
@@ -82,18 +189,20 @@ function luauAst() {
   const luauEnv = process.env.LUAU_EXECUTABLE || process.env.LUAU_BIN;
   if (luauEnv) {
     const sibling = path.join(path.dirname(luauEnv), exe);
-    if (fs.existsSync(sibling)) return _ensureExec(sibling);
+    if (isCompatibleBinary(sibling)) return _ensureExec(sibling);
   }
-  for (const dir of [LOCAL_BIN, REPO_BIN]) {
+  for (const dir of [LOCAL_BIN, REPO_LOCAL_BIN, REPO_BIN]) {
     const local = path.join(dir, exe);
-    if (fs.existsSync(local)) return _ensureExec(local);
+    if (isCompatibleBinary(local)) return _ensureExec(local);
   }
-  const pathEnv = process.env.PATH || '';
-  for (const d of pathEnv.split(path.delimiter)) {
+  for (const d of _pathDirs()) {
     const p = path.join(d, exe);
-    if (fs.existsSync(p)) return _ensureExec(p);
+    if (isCompatibleBinary(p)) return _ensureExec(p);
   }
-  throw new Error('luau-ast not found: check bin/luau-ast* or set LUAU_AST_EXECUTABLE / put luau-ast on PATH');
+  throw new Error(
+    `luau-ast not found for ${process.platform}/${os.arch()}: ` +
+    'run "python3 build_luau.py" (into bin/local/) or set LUAU_AST_EXECUTABLE'
+  );
 }
 
 function longString(s) {
@@ -433,7 +542,8 @@ class Runner {
 }
 
 module.exports = {
-  findLuau, luauAst, chunkKey, longString, luaValue,
+  findLuau, luauAst, luauCmd, isCompatibleBinary, isAndroidTermux,
+  chunkKey, longString, luaValue,
   buildHarness, runOnce, takeChunks, takeP2d, p2dMiss,
   loadP2dCache, p2dCachePath, traceText, sameTrace,
   HarnessServer, Runner,

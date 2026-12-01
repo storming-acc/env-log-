@@ -20,8 +20,10 @@ from deobf import deobfuscate, detect_obfuscator
 from deobfuscators import (
     TOOL_REGISTRY,
     detect_specialized_tools,
+    is_compatible_binary,
     list_deobfuscators,
     normalize_tool_name,
+    resolve_luau_ast_binary,
     resolve_luau_binary as resolve_luau,
     run_deobfuscator,
 )
@@ -267,6 +269,125 @@ class SpecializedDeobfTests(unittest.TestCase):
             capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(cli_err.returncode, 1)
+
+    def test_elf_compatibility_and_termux_guards(self) -> None:
+        import struct
+        from unittest import mock
+
+        def make_elf(machine: int, interp: bytes) -> bytes:
+            # Minimal 64-bit little-endian ELF with one PT_INTERP phdr at offset 64
+            phoff = 64
+            phentsize = 56
+            interp_off = 128
+            ehdr = bytearray(64)
+            ehdr[0:4] = b"\x7fELF"
+            ehdr[4] = 2  # ELFCLASS64
+            ehdr[5] = 1  # ELFDATA2LSB
+            struct.pack_into("<H", ehdr, 18, machine)
+            struct.pack_into("<Q", ehdr, 32, phoff)
+            struct.pack_into("<HH", ehdr, 54, phentsize, 1)
+            phdr = bytearray(56)
+            struct.pack_into("<I", phdr, 0, 3)  # PT_INTERP
+            struct.pack_into("<Q", phdr, 8, interp_off)
+            struct.pack_into("<Q", phdr, 32, len(interp) + 1)
+            return bytes(ehdr) + bytes(phdr) + b"\x00" * (interp_off - phoff - phentsize) + interp + b"\x00"
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            foreign_elf = tdir / "luau_arm64"
+            foreign_elf.write_bytes(make_elf(0xB7, b"/system/bin/linker64"))
+            bad_interp_elf = tdir / "luau_bad_interp"
+            bad_interp_elf.write_bytes(make_elf(0x3E, b"/nonexistent/ld-missing.so.2"))
+            shell_wrap = tdir / "luau_wrap"
+            shell_wrap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+            with mock.patch("platform.machine", return_value="x86_64"), mock.patch("sys.platform", "linux"):
+                self.assertFalse(is_compatible_binary(foreign_elf))
+                self.assertFalse(is_compatible_binary(bad_interp_elf))
+                self.assertTrue(is_compatible_binary(shell_wrap))
+
+            # Simulating Android/Termux host without x86_64 linker: bin/luau is rejected, PATH fallback wins
+            real_exists = os.path.exists
+            def fake_exists(p):
+                if str(p) == "/lib64/ld-linux-x86-64.so.2":
+                    return False
+                return real_exists(p)
+
+            with (
+                mock.patch("deobfuscators.REPO_LOCAL_BIN_DIR", tdir / "empty_local"),
+                mock.patch("platform.machine", return_value="aarch64"),
+                mock.patch("struct.calcsize", return_value=8),
+                mock.patch("os.path.exists", side_effect=fake_exists),
+                mock.patch.dict(os.environ, {"PATH": str(tdir), "TERMUX_VERSION": "0.118.0"}, clear=False),
+            ):
+                # Clear LUAU_* env vars inside patched environ
+                for k in ("LUAU_EXECUTABLE", "LUAU_BIN", "LUAU_AST_EXECUTABLE", "LUAU_AST_BIN"):
+                    os.environ.pop(k, None)
+                arm_luau = tdir / "luau"
+                arm_luau.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                os.chmod(arm_luau, 0o755)
+                self.assertEqual(resolve_luau(), str(arm_luau))
+                self.assertIsNone(resolve_luau_ast_binary())
+
+        if shutil.which("node"):
+            termux_env = os.environ.copy()
+            termux_env["TERMUX_VERSION"] = "0.118.0"
+            node_check = subprocess.run(
+                [
+                    "node",
+                    "-e",
+                    "const h = require('./deobfuscators/luraph/src/harness');"
+                    "const [cmd, args] = h.luauCmd('/tmp/luau', ['a.luau']);"
+                    "if (cmd !== '/tmp/luau' || args[0] !== 'a.luau') process.exit(2);"
+                    "if (h.isCompatibleBinary('./bin/luau.exe') !== (process.platform === 'win32')) process.exit(3);",
+                ],
+                cwd=str(ROOT),
+                env=termux_env,
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(node_check.returncode, 0, node_check.stderr)
+
+    def test_build_luau_patch_idempotency(self) -> None:
+        import build_luau
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            vm = src / "VM" / "src"
+            vm.mkdir(parents=True)
+            (vm / "lveclib.cpp").write_text(
+                '    lua_pushcfunction(L, vector_index, nullptr);\n'
+                '    lua_setfield(L, -2, "__index");\n\n'
+                '    lua_setreadonly(L, -1, true);\n'
+                '    lua_pop(L, 1); // pop the metatable\n',
+                encoding="utf-8",
+            )
+            (vm / "linit.cpp").write_text(
+                "    if (FFlag::LuauSandboxFreezesVectorMetatable)\n    {\n",
+                encoding="utf-8",
+            )
+            (vm / "lstate.cpp").write_text(
+                "    L1->base_ci = luaM_newarray(L, BASIC_CI_SIZE, CallInfo, L1->memcat);\n"
+                "    luaM_freearray(L, L1->base_ci, L1->size_ci, CallInfo, L1->memcat);\n",
+                encoding="utf-8",
+            )
+            (vm / "ldo.h").write_text(
+                "#define saveci(L, p) check_exp((p) >= L->base_ci && (p) <= L->base_ci + L->size_ci, (char*)(p) - (char*)L->base_ci)\n"
+                "#define restoreci(L, n) check_exp((n) >= 0 && (size_t)(n) <= sizeof(CallInfo) * L->size_ci, (CallInfo*)((char*)L->base_ci + (n)))\n",
+                encoding="utf-8",
+            )
+            (vm / "ldo.cpp").write_text(
+                "    luaM_reallocarray(L, L->base_ci, L->size_ci, newsize, CallInfo, L->memcat);\n"
+                "CallInfo* luaD_growCI(lua_State* L)\n{\n"
+                "    // allow extra stack space to handle stack overflow in xpcall\n"
+                "    const int hardlimit = LUAI_MAXCALLS + (LUAI_MAXCALLS >> 3);\n\n"
+                "    if (L->size_ci >= hardlimit)\n        return nullptr;\n}\n"
+                '    if (L->nCcalls == LUAI_MAXCCALLS)\n        luaG_runerror(L, "C stack overflow");\n',
+                encoding="utf-8",
+            )
+            build_luau.patch_luau_source(src)
+            build_luau.patch_luau_source(src)  # Must succeed idempotently
+            self.assertIn("is_harness_closure", (vm / "ldo.cpp").read_text(encoding="utf-8"))
+            self.assertIn("false && FFlag::LuauSandboxFreezesVectorMetatable", (vm / "linit.cpp").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

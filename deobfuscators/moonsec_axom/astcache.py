@@ -17,28 +17,17 @@ CACHE_DIR = os.environ.get("MOONSEC_AST_CACHE_DIR") or os.path.join(tempfile.get
 
 
 def find_luau_ast() -> str:
-    exe = "luau-ast.exe" if os.name == "nt" else "luau-ast"
-    for env_key in ("LUAU_AST_EXECUTABLE", "LUAU_AST_BIN"):
-        v = os.environ.get(env_key)
-        if v and os.path.isfile(v):
-            return v
-    luau_env = os.environ.get("LUAU_EXECUTABLE") or os.environ.get("LUAU_BIN")
-    if luau_env:
-        sib = os.path.join(os.path.dirname(luau_env), exe)
-        if os.path.isfile(sib):
-            return sib
-    repo_bin = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "bin", exe))
-    if os.path.isfile(repo_bin):
-        if os.name != "nt" and not os.access(repo_bin, os.X_OK):
-            try:
-                os.chmod(repo_bin, 0o755)
-            except OSError:
-                pass
-        return repo_bin
-    found = shutil.which(exe) or shutil.which("luau-ast")
-    if found:
-        return found
-    raise RuntimeError("luau-ast not found: check bin/luau-ast* or set LUAU_AST_EXECUTABLE")
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    if repo_root not in sys.path:
+        sys.path.append(repo_root)
+    from deobfuscators import resolve_luau_ast_binary
+    resolved = resolve_luau_ast_binary()
+    if resolved:
+        return resolved
+    raise RuntimeError(
+        "luau-ast not found for this platform/architecture: "
+        "run 'python3 build_luau.py' or set LUAU_AST_EXECUTABLE"
+    )
 
 
 def parse(src):

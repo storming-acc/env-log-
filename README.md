@@ -16,7 +16,14 @@ default properties, signals fire real listeners, and unknown properties read as
 
 - Python 3.10+ (host installation)
 - Node.js (host installation; optional unless running Node-based deobfuscators such as `luraph`, `prometheus`, `prom_axom`, `promdeobf`, `clyde`, `ironveil`, `snowveil`)
-- Prebuilt `luau` / `luau.exe` and `luau-ast` / `luau-ast.exe` binaries are vendored in `bin/` (with `LUAU_EXECUTABLE` / `LUAU_AST_EXECUTABLE` supported as overrides).
+- Prebuilt `luau` / `luau.exe` and `luau-ast` / `luau-ast.exe` binaries for `x86_64` (Linux glibc & Windows) are vendored in `bin/` (with `LUAU_EXECUTABLE` / `LUAU_AST_EXECUTABLE` supported as overrides).
+- **Termux / Android (ARM64 / ARM / x86_64) or non-x86_64 hosts**: vendored `x86_64` glibc binaries are automatically skipped via ELF/ABI compatibility checks. Install `pkg install python clang nodejs` and build native patched Luau `0.748` binaries directly (no `cmake`/`make` required):
+
+```bash
+python build_luau.py
+```
+
+This compiles `luau` and `luau-ast` with `clang++` into `bin/local/` (automatically prioritized over `bin/`), or pass `--install` to also copy them into `$PREFIX/bin`.
 
 ## Usage
 

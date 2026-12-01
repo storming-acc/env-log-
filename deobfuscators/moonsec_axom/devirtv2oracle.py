@@ -68,7 +68,8 @@ def buildproto(varname, instrs, protos=None, numparams=0, upvalnames=None):
 
 if __name__ == "__main__":
     import sys
+    import tempfile
     target = sys.argv[1]
-    workdir = sys.argv[2] if len(sys.argv) > 2 else "/tmp"
+    workdir = sys.argv[2] if len(sys.argv) > 2 else tempfile.gettempdir()
     patched, pname, lname, tname = capturesource(target)
     print("captured dispatcher:", pname, "decoder:", lname, "envfn:", tname)

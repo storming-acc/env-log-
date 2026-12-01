@@ -13,7 +13,7 @@ Static and hybrid deobfuscators integrated alongside pure-Python static VM devir
 
 | ID | Target Family | Engine | Entrypoint | Notes |
 |---|---|---|---|---|
-| `luraph` | Luraph v14.x / v15.x | Node + Python + Luau | `luraph/deob.js` | Hybrid Luau-AST + SCCP + live-VM devirtualizer & tracer (`DEOB_FAST=1`, honors `LUAU_EXECUTABLE`/`LUAU_AST_EXECUTABLE`). |
+| `luraph` | Luraph v14.7–v14.9 / v15 / v15.1 | Node + Python + Luau | `luraph/deob.js` | Hybrid Luau-AST + SCCP + live-VM devirtualizer & tracer (`DEOB_FAST=1`, honors `LUAU_EXECUTABLE`/`LUAU_AST_EXECUTABLE`; best-effort / behaviour trace on v15.2). |
 | `moonsec` | MoonSec V3 | Python | `moonsec/moonsec_deobf.py` | Pure-Python AST VM solver, superinstruction splitter, Lua 5.1 lifter (`99/100` on `moonsec-v3.zip` corpus). |
 | `moonsec_axom` | MoonSec V2 / V3 | Python | `moonsec_axom/deobf.py` | Pure-Python MoonSec V2 (`rundevirtv2static.py` + `luau-ast`) and V3 (`v3vmtrace.py`) static devirtualizer. |
 | `ib2` | IronBrew2 / IB2JS / AztupBrew | Python | `ib2/ib2_deobf.py` | Pure-Python base-36 LZW decoder, XOR chunk reader, mutated BST solver, superop lifter (`48/48` live IB2 builds). |
