@@ -14,6 +14,7 @@ local function makeProxy(typeName: string, data: any, mtTemplate: { [string]: an
 	for k, v in mtTemplate do
 		mt[k] = v
 	end
+	mt.__type = typeName
 	mt.__metatable = "The metatable is locked"
 	proxyTypes[u] = typeName
 	proxyData[u] = data
@@ -51,6 +52,9 @@ local function fmt(n: number): string
 end
 
 local function fmtReadable(n: number): string
+	if n ~= n then
+		return "nan"
+	end
 	if n == 0 then
 		n = 0
 	end
@@ -530,18 +534,49 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		end
 	end
 
+	local function optNum(v: any, fnName: string, idx: number): number
+		if v == nil then
+			return 0
+		end
+		if type(v) == "number" then
+			return v
+		end
+		if type(v) == "string" then
+			local n = tonumber(v)
+			if n ~= nil then
+				return n
+			end
+		end
+		error(`invalid argument #{idx} to '{fnName}' (number expected, got {proxyTypes[v] or typeof(v)})`, 0)
+	end
+
 	-- ============================================================================
 	-- Vector3
 	-- ============================================================================
 	local Vector3: { [string]: any } = {}
 	local v3_mt: { [string]: any } = {}
+	local f32Buf = buffer.create(12)
+	local vec3Cache: { [string]: any } = setmetatable({}, { __mode = "v" }) :: any
 
 	local function newVec3(x: number, y: number, z: number): any
 		charge(5)
-		if x == 0 then x = 0 end
-		if y == 0 then y = 0 end
-		if z == 0 then z = 0 end
-		return makeProxy("Vector3", { X = x, Y = y, Z = z }, v3_mt)
+		buffer.writef32(f32Buf, 0, x)
+		buffer.writef32(f32Buf, 4, y)
+		buffer.writef32(f32Buf, 8, z)
+		local fx = buffer.readf32(f32Buf, 0)
+		local fy = buffer.readf32(f32Buf, 4)
+		local fz = buffer.readf32(f32Buf, 8)
+		if fx == fx and fy == fy and fz == fz then
+			local key = buffer.tostring(f32Buf)
+			local cached = vec3Cache[key]
+			if cached ~= nil then
+				return cached
+			end
+			local p = makeProxy("Vector3", { X = fx, Y = fy, Z = fz }, v3_mt)
+			vec3Cache[key] = p
+			return p
+		end
+		return makeProxy("Vector3", { X = fx, Y = fy, Z = fz }, v3_mt)
 	end
 
 	local function checkVec3(v: any, fnName: string): { X: number, Y: number, Z: number }
@@ -645,16 +680,16 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 
 	v3_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
-		if k == "X" then return d.X end
-		if k == "Y" then return d.Y end
-		if k == "Z" then return d.Z end
+		if k == "X" or k == "x" then return d.X end
+		if k == "Y" or k == "y" then return d.Y end
+		if k == "Z" or k == "z" then return d.Z end
 		if k == "Magnitude" then
 			return math.sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z)
 		end
 		if k == "Unit" then
 			local m = math.sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z)
 			if m == 0 then
-				return newVec3(0, 0, 0)
+				return newVec3(0 / 0, 0 / 0, 0 / 0)
 			end
 			return newVec3(d.X / m, d.Y / m, d.Z / m)
 		end
@@ -665,12 +700,20 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	v3_mt.__newindex = function(_self: any, k: any)
 		error(`{tostring(k)} cannot be assigned to`, 0)
 	end
+	local function checkVec3Pair(a: any, b: any, op: string): ({ X: number, Y: number, Z: number }, { X: number, Y: number, Z: number })
+		local ta = proxyTypes[a] or typeof(a)
+		local tb = proxyTypes[b] or typeof(b)
+		if ta ~= "Vector3" or tb ~= "Vector3" then
+			error(`attempt to perform arithmetic ({op}) on {ta} and {tb}`, 0)
+		end
+		return proxyData[a], proxyData[b]
+	end
 	v3_mt.__add = function(a: any, b: any): any
-		local da, db = checkVec3(a, "__add"), checkVec3(b, "__add")
+		local da, db = checkVec3Pair(a, b, "add")
 		return newVec3(da.X + db.X, da.Y + db.Y, da.Z + db.Z)
 	end
 	v3_mt.__sub = function(a: any, b: any): any
-		local da, db = checkVec3(a, "__sub"), checkVec3(b, "__sub")
+		local da, db = checkVec3Pair(a, b, "sub")
 		return newVec3(da.X - db.X, da.Y - db.Y, da.Z - db.Z)
 	end
 	v3_mt.__unm = function(a: any): any
@@ -685,7 +728,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 			local db = checkVec3(b, "__mul")
 			return newVec3(a * db.X, a * db.Y, a * db.Z)
 		end
-		local da, db = checkVec3(a, "__mul"), checkVec3(b, "__mul")
+		local da, db = checkVec3Pair(a, b, "mul")
 		return newVec3(da.X * db.X, da.Y * db.Y, da.Z * db.Z)
 	end
 	v3_mt.__div = function(a: any, b: any): any
@@ -696,7 +739,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 			local db = checkVec3(b, "__div")
 			return newVec3(a / db.X, a / db.Y, a / db.Z)
 		end
-		local da, db = checkVec3(a, "__div"), checkVec3(b, "__div")
+		local da, db = checkVec3Pair(a, b, "div")
 		return newVec3(da.X / db.X, da.Y / db.Y, da.Z / db.Z)
 	end
 	v3_mt.__idiv = function(a: any, b: any): any
@@ -707,7 +750,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 			local db = checkVec3(b, "__idiv")
 			return newVec3(a // db.X, a // db.Y, a // db.Z)
 		end
-		local da, db = checkVec3(a, "__idiv"), checkVec3(b, "__idiv")
+		local da, db = checkVec3Pair(a, b, "idiv")
 		return newVec3(da.X // db.X, da.Y // db.Y, da.Z // db.Z)
 	end
 	v3_mt.__eq = function(a: any, b: any): boolean
@@ -723,7 +766,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	end
 
 	function Vector3.new(x: number?, y: number?, z: number?): any
-		return newVec3(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
+		return newVec3(optNum(x, "new", 1), optNum(y, "new", 2), optNum(z, "new", 3))
 	end
 	Vector3.zero = newVec3(0, 0, 0)
 	Vector3.one = newVec3(1, 1, 1)
@@ -766,6 +809,66 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		end
 		return newVec3(0, 0, 0)
 	end
+
+	local vectorLib = table.freeze({
+		zero = Vector3.zero,
+		one = Vector3.one,
+		create = function(x: number?, y: number?, z: number?): any
+			return newVec3(optNum(x, "create", 1), optNum(y, "create", 2), optNum(z, "create", 3))
+		end,
+		magnitude = function(v: any): number
+			local d = checkVec3(v, "vector.magnitude")
+			return math.sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z)
+		end,
+		normalize = function(v: any): any
+			local d = checkVec3(v, "vector.normalize")
+			local m = math.sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z)
+			if m == 0 then
+				return newVec3(0 / 0, 0 / 0, 0 / 0)
+			end
+			return newVec3(d.X / m, d.Y / m, d.Z / m)
+		end,
+		dot = function(a: any, b: any): number
+			local da = checkVec3(a, "vector.dot")
+			local db = checkVec3(b, "vector.dot")
+			return da.X * db.X + da.Y * db.Y + da.Z * db.Z
+		end,
+		cross = function(a: any, b: any): any
+			local da = checkVec3(a, "vector.cross")
+			local db = checkVec3(b, "vector.cross")
+			return newVec3(
+				da.Y * db.Z - da.Z * db.Y,
+				da.Z * db.X - da.X * db.Z,
+				da.X * db.Y - da.Y * db.X
+			)
+		end,
+		abs = function(v: any): any
+			local d = checkVec3(v, "vector.abs")
+			return newVec3(math.abs(d.X), math.abs(d.Y), math.abs(d.Z))
+		end,
+		ceil = function(v: any): any
+			local d = checkVec3(v, "vector.ceil")
+			return newVec3(math.ceil(d.X), math.ceil(d.Y), math.ceil(d.Z))
+		end,
+		floor = function(v: any): any
+			local d = checkVec3(v, "vector.floor")
+			return newVec3(math.floor(d.X), math.floor(d.Y), math.floor(d.Z))
+		end,
+		sign = function(v: any): any
+			local d = checkVec3(v, "vector.sign")
+			return newVec3(math.sign(d.X), math.sign(d.Y), math.sign(d.Z))
+		end,
+		clamp = function(v: any, mn: any, mx: any): any
+			local d = checkVec3(v, "vector.clamp")
+			local dmn = checkVec3(mn, "vector.clamp")
+			local dmx = checkVec3(mx, "vector.clamp")
+			return newVec3(clamp(d.X, dmn.X, dmx.X), clamp(d.Y, dmn.Y, dmx.Y), clamp(d.Z, dmn.Z, dmx.Z))
+		end,
+		min = v3_methods.Min,
+		max = v3_methods.Max,
+		angle = v3_methods.Angle,
+		lerp = v3_methods.Lerp,
+	})
 
 	-- ============================================================================
 	-- Vector2
@@ -937,7 +1040,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	end
 
 	function Vector2.new(x: number?, y: number?): any
-		return newVec2(tonumber(x) or 0, tonumber(y) or 0)
+		return newVec2(optNum(x, "new", 1), optNum(y, "new", 2))
 	end
 	Vector2.zero = newVec2(0, 0)
 	Vector2.one = newVec2(1, 1)
@@ -971,6 +1074,29 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		local da = proxyData[a]
 		return newVec3i(-da.X, -da.Y, -da.Z)
 	end
+	v3i_mt.__mul = function(a: any, b: any): any
+		if type(a) == "number" and proxyTypes[b] == "Vector3int16" then
+			local db = proxyData[b]
+			return newVec3i(a * db.X, a * db.Y, a * db.Z)
+		elseif proxyTypes[a] == "Vector3int16" and type(b) == "number" then
+			local da = proxyData[a]
+			return newVec3i(da.X * b, da.Y * b, da.Z * b)
+		elseif proxyTypes[a] == "Vector3int16" and proxyTypes[b] == "Vector3int16" then
+			local da, db = proxyData[a], proxyData[b]
+			return newVec3i(da.X * db.X, da.Y * db.Y, da.Z * db.Z)
+		end
+		error("attempt to perform arithmetic (mul) on Vector3int16", 0)
+	end
+	v3i_mt.__div = function(a: any, b: any): any
+		if proxyTypes[a] == "Vector3int16" and type(b) == "number" then
+			local da = proxyData[a]
+			return newVec3i(da.X / b, da.Y / b, da.Z / b)
+		elseif proxyTypes[a] == "Vector3int16" and proxyTypes[b] == "Vector3int16" then
+			local da, db = proxyData[a], proxyData[b]
+			return newVec3i(da.X / db.X, da.Y / db.Y, da.Z / db.Z)
+		end
+		error("attempt to perform arithmetic (div) on Vector3int16", 0)
+	end
 	v3i_mt.__eq = function(a: any, b: any): boolean
 		if proxyTypes[a] ~= "Vector3int16" or proxyTypes[b] ~= "Vector3int16" then return false end
 		local da, db = proxyData[a], proxyData[b]
@@ -981,7 +1107,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		return `{d.X}, {d.Y}, {d.Z}`
 	end
 	function Vector3int16.new(x: number?, y: number?, z: number?): any
-		return newVec3i(x or 0, y or 0, z or 0)
+		return newVec3i(optNum(x, "new", 1), optNum(y, "new", 2), optNum(z, "new", 3))
 	end
 
 	local Vector2int16: { [string]: any } = {}
@@ -1008,6 +1134,29 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		local da = proxyData[a]
 		return newVec2i(-da.X, -da.Y)
 	end
+	v2i_mt.__mul = function(a: any, b: any): any
+		if type(a) == "number" and proxyTypes[b] == "Vector2int16" then
+			local db = proxyData[b]
+			return newVec2i(a * db.X, a * db.Y)
+		elseif proxyTypes[a] == "Vector2int16" and type(b) == "number" then
+			local da = proxyData[a]
+			return newVec2i(da.X * b, da.Y * b)
+		elseif proxyTypes[a] == "Vector2int16" and proxyTypes[b] == "Vector2int16" then
+			local da, db = proxyData[a], proxyData[b]
+			return newVec2i(da.X * db.X, da.Y * db.Y)
+		end
+		error("attempt to perform arithmetic (mul) on Vector2int16", 0)
+	end
+	v2i_mt.__div = function(a: any, b: any): any
+		if proxyTypes[a] == "Vector2int16" and type(b) == "number" then
+			local da = proxyData[a]
+			return newVec2i(da.X / b, da.Y / b)
+		elseif proxyTypes[a] == "Vector2int16" and proxyTypes[b] == "Vector2int16" then
+			local da, db = proxyData[a], proxyData[b]
+			return newVec2i(da.X / db.X, da.Y / db.Y)
+		end
+		error("attempt to perform arithmetic (div) on Vector2int16", 0)
+	end
 	v2i_mt.__eq = function(a: any, b: any): boolean
 		if proxyTypes[a] ~= "Vector2int16" or proxyTypes[b] ~= "Vector2int16" then return false end
 		local da, db = proxyData[a], proxyData[b]
@@ -1018,7 +1167,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		return `{d.X}, {d.Y}`
 	end
 	function Vector2int16.new(x: number?, y: number?): any
-		return newVec2i(x or 0, y or 0)
+		return newVec2i(optNum(x, "new", 1), optNum(y, "new", 2))
 	end
 
 	-- ============================================================================
@@ -1070,6 +1219,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 			return string.format("%02x%02x%02x", r, g, b)
 		end,
 	}
+	c3_methods.toHSV = c3_methods.ToHSV
 
 	c3_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
@@ -1091,18 +1241,26 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		return `{fmtReadable(d.R)}, {fmtReadable(d.G)}, {fmtReadable(d.B)}`
 	end
 
+	function Color3.ToHSV(c: any): (number, number, number)
+		if proxyTypes[c] ~= "Color3" then
+			error(`invalid argument #1 to 'ToHSV' (Color3 expected, got {proxyTypes[c] or typeof(c)})`, 0)
+		end
+		return c3_methods.ToHSV(c)
+	end
+	Color3.toHSV = Color3.ToHSV
+
 	function Color3.new(r: number?, g: number?, b: number?): any
-		return newColor3(tonumber(r) or 0, tonumber(g) or 0, tonumber(b) or 0)
+		return newColor3(optNum(r, "new", 1), optNum(g, "new", 2), optNum(b, "new", 3))
 	end
 
 	function Color3.fromRGB(r: number?, g: number?, b: number?): any
-		return newColor3((tonumber(r) or 0) / 255, (tonumber(g) or 0) / 255, (tonumber(b) or 0) / 255)
+		return newColor3(optNum(r, "fromRGB", 1) / 255, optNum(g, "fromRGB", 2) / 255, optNum(b, "fromRGB", 3) / 255)
 	end
 
 	function Color3.fromHSV(h: number?, s: number?, v: number?): any
-		local hh = (tonumber(h) or 0) % 1
-		local ss = clamp(tonumber(s) or 0, 0, 1)
-		local vv = tonumber(v) or 0
+		local hh = optNum(h, "fromHSV", 1) % 1
+		local ss = clamp(optNum(s, "fromHSV", 2), 0, 1)
+		local vv = optNum(v, "fromHSV", 3)
 		local i = math.floor(hh * 6)
 		local f = hh * 6 - i
 		local p, q, t = vv * (1 - ss), vv * (1 - f * ss), vv * (1 - (1 - f) * ss)
@@ -1206,8 +1364,10 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 				return newBrickColor(entry.num, entry.name, Color3.fromRGB(entry.rgb[1], entry.rgb[2], entry.rgb[3]))
 			end
 			return newBrickColor(194, "Medium stone grey", Color3.fromRGB(163, 162, 165))
+		elseif a == nil and g == nil and b == nil then
+			return newBrickColor(194, "Medium stone grey", Color3.fromRGB(163, 162, 165))
 		end
-		return newBrickColor(194, "Medium stone grey", Color3.fromRGB(163, 162, 165))
+		error(`invalid argument #1 to 'new' (Color3 or number or string expected, got {proxyTypes[a] or typeof(a)})`, 0)
 	end
 
 	function BrickColor.palette(idx: number): any
@@ -1281,7 +1441,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	end
 
 	function UDim.new(scale: number?, offset: number?): any
-		return newUDim(tonumber(scale) or 0, tonumber(offset) or 0)
+		return newUDim(optNum(scale, "new", 1), optNum(offset, "new", 2))
 	end
 
 	local UDim2: { [string]: any } = {}
@@ -1348,13 +1508,13 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 			local dx, dy = proxyData[xs], proxyData[xo]
 			return newUDim2(dx.Scale, dx.Offset, dy.Scale, dy.Offset)
 		end
-		return newUDim2(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
+		return newUDim2(optNum(xs, "new", 1), optNum(xo, "new", 2), optNum(ys, "new", 3), optNum(yo, "new", 4))
 	end
 	function UDim2.fromScale(xs: number?, ys: number?): any
-		return newUDim2(tonumber(xs) or 0, 0, tonumber(ys) or 0, 0)
+		return newUDim2(optNum(xs, "fromScale", 1), 0, optNum(ys, "fromScale", 2), 0)
 	end
 	function UDim2.fromOffset(xo: number?, yo: number?): any
-		return newUDim2(0, tonumber(xo) or 0, 0, tonumber(yo) or 0)
+		return newUDim2(0, optNum(xo, "fromOffset", 1), 0, optNum(yo, "fromOffset", 2))
 	end
 
 	-- ============================================================================
@@ -1748,7 +1908,10 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 			end
 			return newCF(pos.X, pos.Y, pos.Z, 1, 0, 0, 0, 1, 0, 0, 0, 1)
 		end
-		local px, py, pz = tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0
+		if x ~= nil and type(x) ~= "number" and (type(x) ~= "string" or tonumber(x) == nil) then
+			error(`invalid argument #1 to 'new' (Vector3 expected, got {proxyTypes[x] or typeof(x)})`, 0)
+		end
+		local px, py, pz = optNum(x, "new", 1), optNum(y, "new", 2), optNum(z, "new", 3)
 		if r00 ~= nil and r11 == nil then
 			-- 7-argument quaternion form: CFrame.new(x, y, z, qx, qy, qz, qw)
 			return quatToCF(px, py, pz, tonumber(r00) or 0, tonumber(r01) or 0, tonumber(r02) or 0, if r10 ~= nil then (tonumber(r10) or 1) else 1)
@@ -1977,11 +2140,17 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		return newRect(Vector2.new(a, b), Vector2.new(c, d))
 	end
 
+	local nrF32Buf = buffer.create(4)
+	local function roundNRFloat32(x: number): number
+		buffer.writef32(nrF32Buf, 0, x)
+		return buffer.readf32(nrF32Buf, 0)
+	end
+
 	local NumberRange: { [string]: any } = {}
 	local nr_mt: { [string]: any } = {}
 	local function newNR(mn: number, mx: number): any
 		charge(5)
-		return makeProxy("NumberRange", { Min = mn, Max = mx }, nr_mt)
+		return makeProxy("NumberRange", { Min = roundNRFloat32(mn), Max = roundNRFloat32(mx) }, nr_mt)
 	end
 	nr_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
@@ -1996,11 +2165,22 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	end
 	nr_mt.__tostring = function(nr: any): string
 		local d = proxyData[nr]
-		return `{fmtReadable(d.Min)} {fmtReadable(d.Max)}`
+		return `{fmtReadable(d.Min)} {fmtReadable(d.Max)} `
 	end
 	function NumberRange.new(minV: number, maxV: number?): any
-		local mn = tonumber(minV) or 0
-		local mx = if maxV ~= nil then (tonumber(maxV) or mn) else mn
+		if minV == nil or (type(minV) ~= "number" and (type(minV) ~= "string" or tonumber(minV) == nil)) then
+			error(`invalid argument #1 to 'new' (number expected, got {proxyTypes[minV] or typeof(minV)})`, 0)
+		end
+		local mn = tonumber(minV) :: number
+		local mx: number
+		if maxV ~= nil then
+			mx = optNum(maxV, "new", 2)
+		else
+			mx = mn
+		end
+		if mn > mx then
+			error("NumberRange: invalid range (min > max)", 0)
+		end
 		return newNR(mn, mx)
 	end
 
@@ -2054,13 +2234,30 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		for i, kp in kps do
 			parts[i] = tostring(kp)
 		end
-		return table.concat(parts, " ")
+		return table.concat(parts, " ") .. " "
 	end
 	function NumberSequence.new(a: any, b: number?): any
 		charge(5)
 		local kps: { any }
 		if type(a) == "table" then
 			kps = table.clone(a)
+			if #kps < 2 then
+				error("NumberSequence: requires at least 2 keypoints", 0)
+			end
+			local prevT = -math.huge
+			for i, kp in kps do
+				if proxyTypes[kp] ~= "NumberSequenceKeypoint" then
+					error("NumberSequence: invalid keypoint", 0)
+				end
+				local t = proxyData[kp].Time
+				if t < prevT then
+					error("NumberSequence: keypoints must be sorted by Time", 0)
+				end
+				prevT = t
+			end
+			if proxyData[kps[1]].Time ~= 0 or proxyData[kps[#kps]].Time ~= 1 then
+				error("NumberSequence: keypoints must start at Time=0 and end at Time=1", 0)
+			end
 		elseif type(a) == "number" then
 			local v1 = a
 			local v2 = if b ~= nil then b else a
@@ -2127,6 +2324,23 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		local kps: { any }
 		if type(a) == "table" then
 			kps = table.clone(a)
+			if #kps < 2 then
+				error("ColorSequence: requires at least 2 keypoints", 0)
+			end
+			local prevT = -math.huge
+			for _, kp in kps do
+				if proxyTypes[kp] ~= "ColorSequenceKeypoint" then
+					error("ColorSequence: invalid keypoint", 0)
+				end
+				local t = proxyData[kp].Time
+				if t < prevT then
+					error("ColorSequence: keypoints must be sorted by Time", 0)
+				end
+				prevT = t
+			end
+			if proxyData[kps[1]].Time ~= 0 or proxyData[kps[#kps]].Time ~= 1 then
+				error("ColorSequence: keypoints must start at Time=0 and end at Time=1", 0)
+			end
 		elseif proxyTypes[a] == "Color3" then
 			local c2 = if b ~= nil then b else a
 			kps = { ColorSequenceKeypoint.new(0, a), ColorSequenceKeypoint.new(1, c2) }
@@ -2266,13 +2480,36 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	end
 	function PhysicalProperties.new(materialOrDensity: any, friction: number?, elasticity: number?, frictionWeight: number?, elasticityWeight: number?): any
 		charge(5)
-		local density = if type(materialOrDensity) == "number" then materialOrDensity else 0.7
+		local density: number
+		local fric: number
+		local elas: number
+		local fricW: number
+		local elasW: number
+		if type(materialOrDensity) == "number" then
+			density = clamp(materialOrDensity, 0.0001, 100)
+			fric = clamp(tonumber(friction) or 0.3, 0, 2)
+			elas = clamp(tonumber(elasticity) or 0.5, 0, 1)
+			fricW = clamp(tonumber(frictionWeight) or 1, 0, 100)
+			elasW = clamp(tonumber(elasticityWeight) or 1, 0, 100)
+		else
+			local matName = if proxyTypes[materialOrDensity] == "EnumItem" then materialOrDensity.Name else ""
+			density = if matName == "Metal" or matName == "CorrodedMetal" or matName == "DiamondPlate" then 7.85
+				elseif matName == "Wood" or matName == "WoodPlanks" then 0.35
+				elseif matName == "Concrete" or matName == "Slate" or matName == "Granite" then 2.4
+				elseif matName == "Ice" then 0.919
+				elseif matName == "Glass" then 2.4
+				else 0.7
+			fric = 0.3
+			elas = 0.5
+			fricW = 1
+			elasW = 1
+		end
 		return makeProxy("PhysicalProperties", {
 			Density = density,
-			Friction = tonumber(friction) or 0.3,
-			Elasticity = tonumber(elasticity) or 0.5,
-			FrictionWeight = tonumber(frictionWeight) or 1,
-			ElasticityWeight = tonumber(elasticityWeight) or 1,
+			Friction = fric,
+			Elasticity = elas,
+			FrictionWeight = fricW,
+			ElasticityWeight = elasW,
 		}, pp_mt)
 	end
 
@@ -2346,28 +2583,61 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	end
 
 	-- ============================================================================
-	-- Random (deterministic xorshift128 via bit32)
+	-- Random (Roblox PCG32 deterministic RNG)
 	-- ============================================================================
 	local Random: { [string]: any } = {}
 	local rnd_mt: { [string]: any } = {}
+	local pcgF32Buf = buffer.create(4)
+	local function pcgF32(x: number): number
+		buffer.writef32(pcgF32Buf, 0, x)
+		return buffer.readf32(pcgF32Buf, 0)
+	end
+
+	local function pcgAdd64(aHi: number, aLo: number, bHi: number, bLo: number): (number, number)
+		local sumLo = aLo + bLo
+		local nLo = sumLo % 4294967296
+		local carry = if sumLo >= 4294967296 then 1 else 0
+		local nHi = (aHi + bHi + carry) % 4294967296
+		return nHi, nLo
+	end
+
+	-- Multiply uint64 (hi, lo) by 0x5851F42D4C957F2D (6364136223846793005)
+	local function pcgMulMult(hi: number, lo: number): (number, number)
+		local a0 = lo % 65536
+		local a1 = math.floor(lo / 65536)
+		local a2 = hi % 65536
+		local a3 = math.floor(hi / 65536)
+		local p0 = a0 * 0x7F2D
+		local r0 = p0 % 65536
+		local c0 = math.floor(p0 / 65536)
+		local p1 = c0 + a0 * 0x4C95 + a1 * 0x7F2D
+		local r1 = p1 % 65536
+		local c1 = math.floor(p1 / 65536)
+		local p2 = c1 + a0 * 0xF42D + a1 * 0x4C95 + a2 * 0x7F2D
+		local r2 = p2 % 65536
+		local c2 = math.floor(p2 / 65536)
+		local p3 = (c2 + a0 * 0x5851 + a1 * 0xF42D + a2 * 0x4C95 + a3 * 0x7F2D) % 65536
+		return r2 + p3 * 65536, r0 + r1 * 65536
+	end
 
 	local function nextUint32(state: { number }): number
-		local t = state[4]
-		local s = state[1]
-		state[4] = state[3]
-		state[3] = state[2]
-		state[2] = s
-		t = bit32.bxor(t, bit32.lshift(t, 11))
-		t = bit32.bxor(t, bit32.rshift(t, 8))
-		local res = bit32.bxor(t, s, bit32.rshift(s, 19))
-		state[1] = res
-		return res
+		local oldHi = state[1]
+		local oldLo = state[2]
+		local mHi, mLo = pcgMulMult(oldHi, oldLo)
+		local nHi, nLo = pcgAdd64(mHi, mLo, 0, 105)
+		state[1] = nHi
+		state[2] = nLo
+		local s18Lo = bit32.bor(bit32.rshift(oldLo, 18), bit32.lshift(oldHi, 14))
+		local s18Hi = bit32.rshift(oldHi, 18)
+		local xorLo = bit32.bxor(oldLo, s18Lo)
+		local xorHi = bit32.bxor(oldHi, s18Hi)
+		local xorshifted = bit32.bor(bit32.rshift(xorLo, 27), bit32.lshift(xorHi, 5))
+		local rot = bit32.rshift(oldHi, 27)
+		return bit32.rrotate(xorshifted, rot)
 	end
 
 	local function nextUnitFloat(state: { number }): number
-		local hi = bit32.rshift(nextUint32(state), 5) -- 27 bits
-		local lo = bit32.rshift(nextUint32(state), 6) -- 26 bits
-		return (hi * 67108864 + lo) / 9007199254740992
+		return nextUint32(state) / 4294967296
 	end
 
 	local rnd_methods: { [string]: any } = {
@@ -2384,10 +2654,10 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		end,
 		NextInteger = function(self: any, minV: number, maxV: number): number
 			charge(5)
-			local lo = math.floor(minV)
-			local hi = math.floor(maxV)
+			local lo = math.floor(tonumber(minV) or error("invalid argument #1 to 'NextInteger' (number expected)", 0))
+			local hi = math.floor(tonumber(maxV) or error("invalid argument #2 to 'NextInteger' (number expected)", 0))
 			if lo > hi then
-				lo, hi = hi, lo
+				error("invalid argument #2 to 'NextInteger' (interval is empty)", 0)
 			end
 			local span = hi - lo + 1
 			return lo + math.floor(nextUnitFloat(proxyData[self]) * span)
@@ -2395,13 +2665,16 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		NextUnitVector = function(self: any): any
 			charge(10)
 			local st = proxyData[self]
-			local z = nextUnitFloat(st) * 2 - 1
-			local a = nextUnitFloat(st) * 2 * math.pi
-			local r = math.sqrt(math.max(0, 1 - z * z))
-			return newVec3(r * math.cos(a), r * math.sin(a), z)
+			local phi = 2 * math.pi * nextUnitFloat(st)
+			local z = pcgF32(2 * nextUnitFloat(st) - 1)
+			local r = pcgF32(math.sqrt(pcgF32(1 - pcgF32(z * z))))
+			return newVec3(pcgF32(r * math.cos(phi)), pcgF32(r * math.sin(phi)), z)
 		end,
 		Shuffle = function(self: any, tbl: { any })
 			charge(10)
+			if type(tbl) ~= "table" then
+				error(`invalid argument #1 to 'Shuffle' (table expected, got {proxyTypes[tbl] or typeof(tbl)})`, 0)
+			end
 			local st = proxyData[self]
 			for i = #tbl, 2, -1 do
 				local j = 1 + math.floor(nextUnitFloat(st) * i)
@@ -2411,7 +2684,7 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		Clone = function(self: any): any
 			charge(5)
 			local st = proxyData[self]
-			return makeProxy("Random", { st[1], st[2], st[3], st[4] }, rnd_mt)
+			return makeProxy("Random", { st[1], st[2] }, rnd_mt)
 		end,
 	}
 
@@ -2425,15 +2698,31 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		return "Random"
 	end
 
+	local autoSeedCounter = 0
 	function Random.new(seed: number?): any
 		charge(5)
-		local s = math.floor(tonumber(seed) or math.floor(os.clock() * 1e6)) % 4294967296
-		local x = bit32.bxor(s, 0x9E3779B9)
-		if x == 0 then x = 0x12345678 end
-		local y = bit32.bxor(bit32.lshift(x, 13), 0x85EBCA6B)
-		local z = bit32.bxor(bit32.rshift(y, 17), 0xC2B2AE35)
-		local w = bit32.bxor(bit32.lshift(z, 5), 0x27D4EB2F)
-		return makeProxy("Random", { x, y, z, w }, rnd_mt)
+		local sHi = 0
+		local sLo = 0
+		if seed == nil then
+			autoSeedCounter += 1
+			sLo = (math.floor(os.clock() * 1e6) + autoSeedCounter * 0x9E3779B9) % 4294967296
+		else
+			local s = math.floor(tonumber(seed) or 0)
+			if s >= 0 then
+				sHi = math.floor(s / 4294967296) % 4294967296
+				sLo = s % 4294967296
+			else
+				local mag = -s
+				local invHi = bit32.bnot(math.floor(mag / 4294967296) % 4294967296)
+				local invLo = bit32.bnot(mag % 4294967296)
+				sHi, sLo = pcgAdd64(invHi, invLo, 0, 1)
+			end
+		end
+		local st = { 0, 0 }
+		nextUint32(st)
+		st[1], st[2] = pcgAdd64(st[1], st[2], sHi, sLo)
+		nextUint32(st)
+		return makeProxy("Random", st, rnd_mt)
 	end
 
 	-- ============================================================================
@@ -2455,6 +2744,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	}
 	rcp_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
+		if k == "FilterDescendantsInstances" then
+			return table.clone(d.FilterDescendantsInstances)
+		end
 		if d[k] ~= nil then return d[k] end
 		local m = rcp_methods[k]
 		if m ~= nil then return m end
@@ -2465,7 +2757,11 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		if d[k] == nil and k ~= "FilterDescendantsInstances" and k ~= "FilterType" and k ~= "IgnoreWater" and k ~= "CollisionGroup" and k ~= "RespectCanCollide" and k ~= "BruteForceAllSlow" then
 			error(`{tostring(k)} is not a valid member of RaycastParams`, 0)
 		end
-		d[k] = v
+		if k == "FilterDescendantsInstances" and type(v) == "table" then
+			d[k] = table.clone(v)
+		else
+			d[k] = v
+		end
 	end
 	rcp_mt.__tostring = function(): string return "RaycastParams" end
 	function RaycastParams.new(): any
@@ -2484,6 +2780,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	local ovp_mt: { [string]: any } = {}
 	ovp_mt.__index = function(self: any, k: string): any
 		local d = proxyData[self]
+		if k == "FilterDescendantsInstances" then
+			return table.clone(d.FilterDescendantsInstances)
+		end
 		if d[k] ~= nil then return d[k] end
 		local m = rcp_methods[k]
 		if m ~= nil then return m end
@@ -2494,7 +2793,11 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		if d[k] == nil and k ~= "FilterDescendantsInstances" and k ~= "FilterType" and k ~= "MaxParts" and k ~= "CollisionGroup" and k ~= "RespectCanCollide" and k ~= "BruteForceAllSlow" then
 			error(`{tostring(k)} is not a valid member of OverlapParams`, 0)
 		end
-		d[k] = v
+		if k == "FilterDescendantsInstances" and type(v) == "table" then
+			d[k] = table.clone(v)
+		else
+			d[k] = v
+		end
 	end
 	ovp_mt.__tostring = function(): string return "OverlapParams" end
 	function OverlapParams.new(): any
@@ -2680,6 +2983,40 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 
 	local SharedTable: { [string]: any } = {}
 	local st_mt: { [string]: any } = {}
+	local function checkSharedKey(k: any)
+		local tk = type(k)
+		if tk ~= "string" and tk ~= "number" then
+			error(`SharedTable key must be string or number, got {proxyTypes[k] or typeof(k)}`, 0)
+		end
+	end
+	local function sanitizeSharedVal(v: any, seen: { [any]: boolean }?): any
+		local tv = type(v)
+		if v == nil or tv == "number" or tv == "string" or tv == "boolean" then
+			return v
+		end
+		if tv == "table" then
+			local s = seen or {}
+			if s[v] then
+				error("cannot assign cyclic table to SharedTable", 0)
+			end
+			s[v] = true
+			local copy: { [any]: any } = {}
+			for kk, vv in v do
+				checkSharedKey(kk)
+				copy[kk] = sanitizeSharedVal(vv, s)
+			end
+			s[v] = nil
+			return makeProxy("SharedTable", { data = copy, frozen = false }, st_mt)
+		end
+		local pt = proxyTypes[v]
+		if pt == "SharedTable" then
+			return v
+		end
+		if pt ~= nil and pt ~= "Instance" then
+			return v
+		end
+		error(`cannot assign {pt or tv} value to SharedTable`, 0)
+	end
 	st_mt.__index = function(self: any, k: any): any
 		return proxyData[self].data[k]
 	end
@@ -2688,10 +3025,11 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		if d.frozen then
 			error("SharedTable is frozen", 0)
 		end
-		d.data[k] = v
+		checkSharedKey(k)
+		d.data[k] = sanitizeSharedVal(v)
 	end
-	st_mt.__len = function(self: any): number
-		return #proxyData[self].data
+	st_mt.__len = function(): number
+		error("attempt to get length of a SharedTable value", 0)
 	end
 	st_mt.__tostring = function(): string return "SharedTable" end
 	function SharedTable.new(tbl: { [any]: any }?): any
@@ -2699,7 +3037,8 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 		local copy: { [any]: any } = {}
 		if type(tbl) == "table" then
 			for k, v in tbl do
-				copy[k] = v
+				checkSharedKey(k)
+				copy[k] = sanitizeSharedVal(v)
 			end
 		end
 		return makeProxy("SharedTable", { data = copy, frozen = false }, st_mt)
@@ -2789,13 +3128,29 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 			local ms = proxyData[self].ms
 			return makeTimeTable(math.floor(ms / 1000), ms, false)
 		end,
-		FormatUniversalTime = function(self: any, _fmtStr: string, _locale: string?): string
+		FormatUniversalTime = function(self: any, fmtStr: string, _locale: string?): string
 			local ms = proxyData[self].ms
-			return os.date("!%Y-%m-%d %H:%M:%S", math.floor(ms / 1000)) :: string
+			local t = makeTimeTable(math.floor(ms / 1000), ms, true)
+			local s = tostring(fmtStr or "YYYY-MM-DD HH:mm:ss")
+			s = (string.gsub(s, "YYYY", string.format("%04d", t.Year)))
+			s = (string.gsub(s, "MM", string.format("%02d", t.Month)))
+			s = (string.gsub(s, "DD", string.format("%02d", t.Day)))
+			s = (string.gsub(s, "HH", string.format("%02d", t.Hour)))
+			s = (string.gsub(s, "mm", string.format("%02d", t.Minute)))
+			s = (string.gsub(s, "ss", string.format("%02d", t.Second)))
+			return s
 		end,
-		FormatLocalTime = function(self: any, _fmtStr: string, _locale: string?): string
+		FormatLocalTime = function(self: any, fmtStr: string, _locale: string?): string
 			local ms = proxyData[self].ms
-			return os.date("%Y-%m-%d %H:%M:%S", math.floor(ms / 1000)) :: string
+			local t = makeTimeTable(math.floor(ms / 1000), ms, false)
+			local s = tostring(fmtStr or "YYYY-MM-DD HH:mm:ss")
+			s = (string.gsub(s, "YYYY", string.format("%04d", t.Year)))
+			s = (string.gsub(s, "MM", string.format("%02d", t.Month)))
+			s = (string.gsub(s, "DD", string.format("%02d", t.Day)))
+			s = (string.gsub(s, "HH", string.format("%02d", t.Hour)))
+			s = (string.gsub(s, "mm", string.format("%02d", t.Minute)))
+			s = (string.gsub(s, "ss", string.format("%02d", t.Second)))
+			return s
 		end,
 	}
 
@@ -2830,6 +3185,9 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 
 	function DateTime.fromUniversalTime(year: number, month: number?, day: number?, hour: number?, minute: number?, second: number?, millisecond: number?): any
 		local y = math.floor(tonumber(year) or 1970)
+		if y < 1400 or y > 9999 then
+			error("DateTime year out of range [1400, 9999]", 0)
+		end
 		local mo = math.floor(tonumber(month) or 1)
 		local dy = math.floor(tonumber(day) or 1)
 		local hr = math.floor(tonumber(hour) or 0)
@@ -3038,13 +3396,47 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 
 	Content.none = newContent("None", nil, nil)
 	function Content.fromUri(uri: string): any
-		return newContent("Uri", tostring(uri), nil)
+		local s = tostring(uri)
+		if s == "" then
+			return Content.none
+		end
+		return newContent("Uri", s, nil)
 	end
 	function Content.fromObject(obj: any): any
 		return newContent("Object", nil, obj)
 	end
 	function Content.fromAssetId(id: number): any
-		return newContent("Uri", `rbxassetid://{tostring(math.floor(tonumber(id) or 0))}`, nil)
+		local n = math.floor(tonumber(id) or 0)
+		if n == 0 then
+			return Content.none
+		end
+		return newContent("Uri", `rbxassetid://{tostring(n)}`, nil)
+	end
+
+	local raycastResult_mt: { [string]: any } = {}
+	raycastResult_mt.__index = function(self: any, k: string): any
+		local d = proxyData[self]
+		if k == "Instance" or k == "Position" or k == "Normal" or k == "Distance" or k == "Material" then
+			return d[k]
+		end
+		error(`{tostring(k)} is not a valid member of RaycastResult`, 0)
+	end
+	raycastResult_mt.__newindex = function(_self: any, k: any)
+		error(`{tostring(k)} cannot be assigned to`, 0)
+	end
+	raycastResult_mt.__tostring = function(self: any): string
+		local d = proxyData[self]
+		return `RaycastResult\{{tostring(d.Instance)} @ ({tostring(d.Position)})\}`
+	end
+	local function newRaycastResult(instance: any, position: any, normal: any, distance: number, material: any): any
+		charge(5)
+		return makeProxy("RaycastResult", {
+			Instance = instance,
+			Position = position,
+			Normal = normal,
+			Distance = distance,
+			Material = material,
+		}, raycastResult_mt)
 	end
 
 	local Path2DControlPoint: { [string]: any } = {}
@@ -3117,11 +3509,14 @@ function M.create(chargeCallback: ((cost: number) -> ())?, enumLookup: ((string,
 	inst.Font = Font
 	inst.Content = Content
 	inst.Path2DControlPoint = Path2DControlPoint
+	inst.newRaycastResult = newRaycastResult
+	inst.vector = vectorLib
 	return inst
 end
 
 local defaultInst = M.create(nil)
 M.Vector3 = defaultInst.Vector3
+M.vector = defaultInst.vector
 M.Vector2 = defaultInst.Vector2
 M.Vector3int16 = defaultInst.Vector3int16
 M.Vector2int16 = defaultInst.Vector2int16

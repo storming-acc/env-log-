@@ -1410,6 +1410,11 @@ def("BasePart", function(enum, M): { [string]: any }
 		AssemblyAngularVelocity = V3.new(0, 0, 0),
 		PivotOffset = CF.identity,
 		CustomPhysicalProperties = nil,
+		Friction = 0.3,
+		Elasticity = 0.5,
+		NetworkIsSleeping = false,
+		PredictionMode = enum("PredictionMode", "Automatic"),
+		CollisionGroup = "Default",
 	}
 end)
 
@@ -1478,6 +1483,10 @@ def("Terrain", function(enum, M): { [string]: any }
 		WaterTransparency = 0.3,
 		WaterWaveSize = 0.15,
 		WaterWaveSpeed = 10,
+		GrassLength = 0.7,
+		Decoration = false,
+		IsSmooth = true,
+		MaxExtents = M.Region3int16.new(M.Vector3int16.new(-16384, -16384, -16384), M.Vector3int16.new(16384, 16384, 16384)),
 	}
 end)
 
@@ -1487,10 +1496,14 @@ def("Configuration", function(): { [string]: any } return {} end)
 def("Camera", function(enum, M): { [string]: any }
 	return {
 		FieldOfView = 70,
-		CFrame = M.CFrame.identity,
-		Focus = M.CFrame.identity,
+		CFrame = M.CFrame.lookAt(M.Vector3.new(0, 12, 24), M.Vector3.new(0, 4, 0)),
+		Focus = M.CFrame.new(0, 4, 0),
 		ViewportSize = M.Vector2.new(1920, 1080),
 		CameraType = enum("CameraType", "Custom"),
+		CameraSubject = nil,
+		OrthographicMode = enum("OrthographicMode", "Vertical"),
+		OrthographicSize = 10,
+		ProjectionType = enum("ProjectionType", "Perspective"),
 	}
 end)
 
@@ -1508,10 +1521,14 @@ def("Humanoid", function(enum, M): { [string]: any }
 		NameDisplayDistance = 100,
 		DisplayDistanceType = enum("HumanoidDisplayDistanceType", "Viewer"),
 		AutoJumpEnabled = true,
+		AutomaticScalingEnabled = true,
+		FloorMaterial = enum("Material", "Air"),
+		RequiresNeck = true,
 		RigType = enum("HumanoidRigType", "R6"),
 		Sit = false,
 		PlatformStand = false,
 		MoveDirection = M.Vector3.zero,
+		SeatPart = nil,
 	}
 end)
 
@@ -1554,12 +1571,20 @@ def("ScreenGui", function(): { [string]: any }
 	return { DisplayOrder = 0, IgnoreGuiInset = false }
 end)
 
-def("BillboardGui", function(_enum, M): { [string]: any }
+def("BillboardGui", function(enum, M): { [string]: any }
 	return {
+		Active = false,
 		Adornee = nil,
-		Size = M.UDim2.fromOffset(200, 50),
 		AlwaysOnTop = false,
+		Brightness = 1,
+		ClipsDescendants = false,
+		Enabled = true,
+		LightInfluence = 0,
 		MaxDistance = math.huge,
+		ResetOnSpawn = true,
+		Size = M.UDim2.fromOffset(200, 50),
+		StudsOffset = M.Vector3.zero,
+		ZIndexBehavior = enum("ZIndexBehavior", "Sibling"),
 	}
 end)
 
@@ -1583,6 +1608,8 @@ def("GuiObject", function(_enum, M): { [string]: any }
 		Visible = true,
 		Active = false,
 		ClipsDescendants = false,
+		Draggable = false,
+		Selectable = false,
 		LayoutOrder = 0,
 		Rotation = 0,
 		ZIndex = 1,
@@ -1591,11 +1618,23 @@ end)
 
 def("Frame", function(): { [string]: any } return {} end)
 
-def("ScrollingFrame", function(_enum, M): { [string]: any }
+def("ScrollingFrame", function(enum, M): { [string]: any }
 	return {
-		CanvasSize = M.UDim2.new(0, 0, 2, 0),
+		AbsoluteCanvasSize = M.Vector2.zero,
+		AbsoluteWindowSize = M.Vector2.zero,
+		BottomImage = "rbxasset://textures/ui/Scroll/scroll-bottom.png",
 		CanvasPosition = M.Vector2.zero,
+		CanvasSize = M.UDim2.new(0, 0, 2, 0),
+		ElasticBehavior = enum("ElasticBehavior", "WhenScrollable"),
+		HorizontalScrollBarInset = enum("ScrollBarInset", "None"),
+		MidImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+		ScrollBarImageColor3 = M.Color3.new(1, 1, 1),
+		ScrollBarImageTransparency = 0,
 		ScrollBarThickness = 12,
+		ScrollingDirection = enum("ScrollingDirection", "XY"),
+		ScrollingEnabled = true,
+		TopImage = "rbxasset://textures/ui/Scroll/scroll-top.png",
+		VerticalScrollBarInset = enum("ScrollBarInset", "None"),
 	}
 end)
 
@@ -1609,6 +1648,8 @@ local function textDefaults(enum: (string, string) -> any, M: any): { [string]: 
 		TextTransparency = 0,
 		Font = enum("Font", "Legacy"),
 		RichText = false,
+		LineHeight = 1,
+		MaxVisibleGraphemes = -1,
 		TextXAlignment = enum("TextXAlignment", "Center"),
 		TextYAlignment = enum("TextYAlignment", "Center"),
 	}
@@ -1623,11 +1664,15 @@ def("TextBox", function(enum, M): { [string]: any }
 	return d
 end)
 
-local function imageDefaults(_enum: (string, string) -> any, M: any): { [string]: any }
+local function imageDefaults(enum: (string, string) -> any, M: any): { [string]: any }
 	return {
 		Image = "",
 		ImageColor3 = M.Color3.new(1, 1, 1),
 		ImageTransparency = 0,
+		ScaleType = enum("ScaleType", "Stretch"),
+		SliceCenter = M.Rect.new(0, 0, 0, 0),
+		SliceScale = 1,
+		TileSize = M.UDim2.new(1, 0, 1, 0),
 	}
 end
 def("ImageLabel", imageDefaults)
@@ -1636,12 +1681,27 @@ def("ImageButton", imageDefaults)
 def("UICorner", function(_enum, M): { [string]: any }
 	return { CornerRadius = M.UDim.new(0, 8) }
 end)
-def("UIStroke", function(_enum, M): { [string]: any }
+def("UIStroke", function(enum, M): { [string]: any }
 	return {
 		Color = M.Color3.new(0, 0, 0),
 		Thickness = 1,
 		Transparency = 0,
 		Enabled = true,
+		ZIndex = 1,
+		LineJoinMode = enum("LineJoinMode", "Round"),
+		ApplyStrokeMode = enum("ApplyStrokeMode", "Contextual"),
+		StrokeSizingMode = enum("StrokeSizingMode", "FixedSize"),
+		BorderStrokePosition = enum("BorderStrokePosition", "Outer"),
+		BorderOffset = M.UDim.new(0, 0),
+	}
+end)
+def("UIGradient", function(_enum, M): { [string]: any }
+	return {
+		Color = M.ColorSequence.new(M.Color3.new(1, 1, 1)),
+		Enabled = true,
+		Offset = M.Vector2.zero,
+		Rotation = 0,
+		Transparency = M.NumberSequence.new(0),
 	}
 end)
 def("UIPadding", function(_enum, M): { [string]: any }
@@ -1690,8 +1750,12 @@ def("Attachment", function(_enum, M): { [string]: any }
 		Position = M.Vector3.new(0, 0, 0),
 		Orientation = M.Vector3.new(0, 0, 0),
 		CFrame = M.CFrame.identity,
+		Axis = M.Vector3.new(1, 0, 0),
+		SecondaryAxis = M.Vector3.new(0, 1, 0),
 		WorldPosition = M.Vector3.new(0, 0, 0),
 		WorldCFrame = M.CFrame.identity,
+		WorldAxis = M.Vector3.new(1, 0, 0),
+		WorldSecondaryAxis = M.Vector3.new(0, 1, 0),
 		Visible = false,
 	}
 end)
@@ -1732,22 +1796,63 @@ def("WeldConstraint", function(): { [string]: any }
 	return { Part0 = nil, Part1 = nil, Enabled = true, Active = false }
 end)
 
-def("ParticleEmitter", function(_enum, M): { [string]: any }
+def("ParticleEmitter", function(enum, M): { [string]: any }
 	return {
-		Enabled = true,
-		Rate = 20,
-		Lifetime = M.NumberRange.new(5, 10),
-		Speed = M.NumberRange.new(5),
-		Size = M.NumberSequence.new(1),
-		Transparency = M.NumberSequence.new(0),
+		Acceleration = M.Vector3.zero,
+		Brightness = 1,
 		Color = M.ColorSequence.new(M.Color3.new(1, 1, 1)),
+		Drag = 0,
+		EmissionDirection = enum("NormalId", "Top"),
+		Enabled = true,
+		Lifetime = M.NumberRange.new(5, 10),
+		LightEmission = 0,
+		LightInfluence = 1,
+		LockedToPart = false,
+		Orientation = enum("ParticleOrientation", "FacingCamera"),
+		Rate = 20,
+		RotSpeed = M.NumberRange.new(0),
+		Rotation = M.NumberRange.new(0),
+		Shape = enum("ParticleEmitterShape", "Box"),
+		ShapeInOut = enum("ParticleEmitterShapeInOut", "Outward"),
+		ShapePartial = 1,
+		ShapeStyle = enum("ParticleEmitterShapeStyle", "Volume"),
+		Size = M.NumberSequence.new(1),
+		Speed = M.NumberRange.new(5),
+		SpreadAngle = M.Vector2.zero,
+		Squash = M.NumberSequence.new(0),
+		Texture = "",
+		TimeScale = 1,
+		Transparency = M.NumberSequence.new(0),
+		VelocityInheritance = 0,
+		ZOffset = 0,
 	}
 end)
-def("Beam", function(): { [string]: any }
-	return { Attachment0 = nil, Attachment1 = nil, Enabled = true, Width0 = 1, Width1 = 1 }
+def("Beam", function(_enum, M): { [string]: any }
+	return {
+		Attachment0 = nil,
+		Attachment1 = nil,
+		Color = M.ColorSequence.new(M.Color3.new(1, 1, 1)),
+		Enabled = true,
+		Width0 = 1,
+		Width1 = 1,
+	}
 end)
-def("Trail", function(): { [string]: any }
-	return { Attachment0 = nil, Attachment1 = nil, Enabled = true, Lifetime = 2 }
+def("Trail", function(_enum, M): { [string]: any }
+	return {
+		Attachment0 = nil,
+		Attachment1 = nil,
+		Color = M.ColorSequence.new(M.Color3.new(1, 1, 1)),
+		Enabled = true,
+		Lifetime = 2,
+		LightEmission = 0,
+		LightInfluence = 0,
+		MaxLength = 0,
+		MinLength = 0.1,
+		Texture = "",
+		TextureLength = 1,
+		Transparency = M.NumberSequence.new(0),
+		WidthScale = M.NumberSequence.new(1),
+	}
 end)
 def("Highlight", function(_enum, M): { [string]: any }
 	return {
@@ -1793,6 +1898,7 @@ def("Player", function(_enum, M): { [string]: any }
 		Team = nil,
 		TeamColor = M.BrickColor.White(),
 		Character = nil,
+		LocaleId = "en-us",
 	}
 end)
 
@@ -1840,6 +1946,7 @@ def("UserInputService", function(enum): { [string]: any }
 		VREnabled = false,
 		MouseDeltaSensitivity = 1,
 		MouseIconEnabled = true,
+		MouseIcon = "",
 		MouseBehavior = enum("MouseBehavior", "Default"),
 	}
 end)
@@ -1992,7 +2099,618 @@ def("DataModel", function(enum): { [string]: any }
 	}
 end)
 
+def("MaterialService", function(): { [string]: any }
+	return {
+		Use2022Materials = true,
+		UseNewMaterialNaming = true,
+	}
+end)
+
+def("Clouds", function(_enum, M): { [string]: any }
+	return {
+		Color = M.Color3.new(1, 1, 1),
+		Cover = 0.5,
+		Density = 0.7,
+		Enabled = true,
+	}
+end)
+
+def("Explosion", function(_enum, M): { [string]: any }
+	return {
+		BlastPressure = 500000,
+		BlastRadius = 4,
+		DestroyJointRadiusPercent = 1,
+		Position = M.Vector3.zero,
+		TimeScale = 1,
+		Visible = true,
+	}
+end)
+
+def("SoundEffect", function(): { [string]: any }
+	return {
+		Enabled = true,
+		Priority = 0,
+	}
+end)
+
+def("ReverbSoundEffect", function(): { [string]: any }
+	return {
+		DecayTime = 1.5,
+		Density = 1,
+		Diffusion = 1,
+		DryLevel = -6,
+		WetLevel = 0,
+	}
+end)
+
+def("EqualizerSoundEffect", function(): { [string]: any }
+	return {
+		HighGain = 0,
+		LowGain = 0,
+		MidGain = 0,
+	}
+end)
+
+def("FlangeSoundEffect", function(): { [string]: any }
+	return {
+		Depth = 0.45,
+		Mix = 0.85,
+		Rate = 5,
+	}
+end)
+
+def("TremoloSoundEffect", function(): { [string]: any }
+	return {
+		Depth = 1,
+		Duty = 0.5,
+		Frequency = 5,
+	}
+end)
+
+def("CompressorSoundEffect", function(): { [string]: any }
+	return {
+		Attack = 0.1,
+		GainMakeup = 0,
+		Ratio = 40,
+		Release = 0.1,
+		SideChain = nil,
+		Threshold = -40,
+	}
+end)
+
+def("SelectionBox", function(_enum, M): { [string]: any }
+	return {
+		Adornee = nil,
+		Color3 = M.Color3.fromRGB(13, 105, 172),
+		LineThickness = 0.15,
+		SurfaceColor3 = M.Color3.fromRGB(13, 105, 172),
+		SurfaceTransparency = 1,
+		Transparency = 0,
+		Visible = true,
+	}
+end)
+
+def("GetTextBoundsParams", function(enum, M): { [string]: any }
+	return {
+		Text = "",
+		Size = 16,
+		Width = 0,
+		Font = M.Font.fromEnum(enum("Font", "SourceSans")),
+	}
+end)
+
+def("Path", function(enum): { [string]: any }
+	return {
+		Status = enum("PathStatus", "NoPath"),
+	}
+end)
+
+def("AudioEqualizer", function(_enum, M): { [string]: any }
+	return {
+		Bypass = false,
+		LowGain = 0,
+		MidGain = 0,
+		HighGain = 0,
+		MidRange = M.NumberRange.new(400, 4000),
+	}
+end)
+
+def("AudioGate", function(): { [string]: any }
+	return {
+		Bypass = false,
+		Attack = 0.01,
+		Release = 0.1,
+		Threshold = -20,
+	}
+end)
+
+def("AudioPlayer", function(_enum, M): { [string]: any }
+	return {
+		Asset = "",
+		AssetId = "",
+		AutoLoad = true,
+		IsPlaying = false,
+		IsReady = true,
+		Looping = false,
+		LoopRegion = M.NumberRange.new(0, 60000),
+		PlaybackRegion = M.NumberRange.new(0, 60000),
+		PlaybackSpeed = 1,
+		TimeLength = 0,
+		TimePosition = 0,
+		Volume = 1,
+	}
+end)
+
+def("AvatarBodyRules", function(_enum, M): { [string]: any }
+	return {
+		CustomHeight = M.NumberRange.new(5, 6),
+	}
+end)
+
+def("TerrainRegion", function(_enum, M): { [string]: any }
+	return {
+		Size = M.Vector3int16.new(0, 0, 0),
+		SizeInCells = M.Vector3int16.new(0, 0, 0),
+		IsSmooth = true,
+		ExtentsMin = M.Vector3int16.new(0, 0, 0),
+		ExtentsMax = M.Vector3int16.new(0, 0, 0),
+	}
+end)
+
+def("LocalizationTable", function(): { [string]: any }
+	return {
+		SourceLocaleId = "en-us",
+	}
+end)
+
+def("ChorusSoundEffect", function(): { [string]: any }
+	return {
+		Depth = 0.15,
+		Mix = 0.5,
+		Rate = 0.5,
+	}
+end)
+
+def("DistortionSoundEffect", function(): { [string]: any }
+	return { Level = 0.75 }
+end)
+
+def("PitchShiftSoundEffect", function(): { [string]: any }
+	return { Octave = 1.25 }
+end)
+
+def("SpringConstraint", function(): { [string]: any }
+	return {
+		Coils = 3,
+		CurrentLength = 1,
+		Damping = 0,
+		FreeLength = 1,
+		LimitsEnabled = false,
+		MaxForce = math.huge,
+		MaxLength = 5,
+		MinLength = 0,
+		Radius = 0.4,
+		Stiffness = 0,
+		Thickness = 0.1,
+	}
+end)
+
+def("LinearVelocity", function(enum, M): { [string]: any }
+	return {
+		Enabled = true,
+		ForceLimitMode = enum("ForceLimitMode", "Magnitude"),
+		LineDirection = M.Vector3.new(1, 0, 0),
+		LineVelocity = 0,
+		MaxAxesForce = M.Vector3.new(1000, 1000, 1000),
+		MaxForce = 1000,
+		MaxPlanarAxesForce = M.Vector2.new(1000, 1000),
+		PlaneVelocity = M.Vector2.zero,
+		PrimaryTangentAxis = M.Vector3.new(1, 0, 0),
+		RelativeTo = enum("ActuatorRelativeTo", "World"),
+		SecondaryTangentAxis = M.Vector3.new(0, 1, 0),
+		VectorVelocity = M.Vector3.zero,
+		VelocityConstraintMode = enum("VelocityConstraintMode", "Vector"),
+	}
+end)
+
+def("Decal", function(enum, M): { [string]: any }
+	return {
+		Color3 = M.Color3.new(1, 1, 1),
+		Face = enum("NormalId", "Front"),
+		LocalTransparencyModifier = 0,
+		Rotation = 0,
+		Texture = "",
+		Transparency = 0,
+		ZIndex = 1,
+	}
+end)
+
+def("Texture", function(): { [string]: any }
+	return {
+		OffsetStudsU = 0,
+		OffsetStudsV = 0,
+		StudsPerTileU = 2,
+		StudsPerTileV = 2,
+	}
+end)
+
+def("DragDetector", function(enum, M): { [string]: any }
+	return {
+		DragAxis = M.Vector3.new(0, 1, 0),
+		DragFrame = M.CFrame.identity,
+		DragStyle = enum("DragDetectorDragStyle", "TranslatePlane"),
+		Enabled = true,
+		MaxDragAngle = 0,
+		MaxDragTranslation = M.Vector3.zero,
+		MaxForce = 10000,
+		MaxTorque = 10000,
+		MinDragAngle = 0,
+		MinDragTranslation = M.Vector3.zero,
+		Orientation = M.Vector3.zero,
+		PermissionPolicy = enum("DragDetectorPermissionPolicy", "Everybody"),
+		ReferenceInstance = nil,
+		ResponseStyle = enum("DragDetectorResponseStyle", "Physical"),
+		Responsiveness = 10,
+		RunLocally = false,
+		TrackballRadialPullFactor = 1,
+		TrackballRollFactor = 1,
+	}
+end)
+
+def("Fire", function(_enum, M): { [string]: any }
+	return {
+		Color = M.Color3.fromRGB(236, 139, 70),
+		Enabled = true,
+		Heat = 9,
+		SecondaryColor = M.Color3.fromRGB(139, 80, 55),
+		Size = 5,
+		TimeScale = 1,
+	}
+end)
+
+def("BodyVelocity", function(_enum, M): { [string]: any }
+	return {
+		MaxForce = M.Vector3.new(4000, 4000, 4000),
+		P = 1250,
+		Velocity = M.Vector3.zero,
+	}
+end)
+
+def("BodyPosition", function(_enum, M): { [string]: any }
+	return {
+		D = 1250,
+		MaxForce = M.Vector3.new(4000, 4000, 4000),
+		P = 10000,
+		Position = M.Vector3.new(0, 50, 0),
+	}
+end)
+
+def("AudioChorus", function(): { [string]: any }
+	return { Bypass = false, Depth = 0.5, Mix = 0.5, Rate = 1 }
+end)
+
+def("AudioEcho", function(): { [string]: any }
+	return { Bypass = false, DelayTime = 0.25, DryLevel = 0, Feedback = 0.5, WetLevel = 0 }
+end)
+
+def("AudioReverb", function(): { [string]: any }
+	return {
+		Bypass = false,
+		DecayRatio = 0.5,
+		DecayTime = 1.5,
+		Density = 1,
+		Diffusion = 1,
+		DryLevel = 0,
+		EarlyDelayTime = 0.02,
+		HighCutFrequency = 5000,
+		LateDelayTime = 0.04,
+		LowShelfFrequency = 250,
+		LowShelfGain = 0,
+		ReferenceFrequency = 5000,
+		WetLevel = -6,
+	}
+end)
+
+def("AudioTremolo", function(): { [string]: any }
+	return { Bypass = false, Depth = 1, Duty = 0.5, Frequency = 5, Shape = 0, Skew = 0 }
+end)
+
+def("AudioCompressor", function(): { [string]: any }
+	return { Attack = 0.01, Bypass = false, MakeupGain = 0, Ratio = 2, Release = 0.1, Threshold = -20 }
+end)
+
+def("AnimationConstraint", function(_enum, M): { [string]: any }
+	return {
+		AngularDamping = 0,
+		AngularStrength = 1,
+		IsKinematic = false,
+		LinearDamping = 0,
+		LinearStrength = 1,
+		MaxForce = math.huge,
+		MaxTorque = math.huge,
+		Transform = M.CFrame.identity,
+	}
+end)
+
+def("AvatarAbilityRules", function(): { [string]: any }
+	return {
+		EnableClimbing = true,
+		EnableCrouching = true,
+		EnableFallingDown = true,
+		EnableFreefall = true,
+		EnableGettingUp = true,
+		EnableJumping = true,
+		EnableLanded = true,
+		EnablePhysics = true,
+		EnablePlatformStanding = true,
+		EnableRagdoll = true,
+		EnableRunning = true,
+		EnableSeated = true,
+		EnableSwimming = true,
+	}
+end)
+
+def("WrapLayer", function(enum, M): { [string]: any }
+	return {
+		AutoSkin = enum("WrapLayerAutoSkin", "Disabled"),
+		BindOffset = M.CFrame.identity,
+		CageOrigin = M.CFrame.identity,
+		Color = M.Color3.new(1, 1, 1),
+		Enabled = true,
+		Order = 1,
+		Puffiness = 1,
+		ReferenceMeshId = "",
+		ReferenceOrigin = M.CFrame.identity,
+		ShrinkFactor = 0,
+	}
+end)
+
+def("AccessoryDescription", function(enum, M): { [string]: any }
+	return {
+		AccessoryType = enum("AccessoryType", "Unknown"),
+		AssetId = 0,
+		Instance = nil,
+		IsLayered = false,
+		Order = 0,
+		Position = M.Vector3.zero,
+		Puffiness = 1,
+		Rotation = M.Vector3.zero,
+		Scale = M.Vector3.one,
+	}
+end)
+
+def("PoseBase", function(enum): { [string]: any }
+	return {
+		EasingDirection = enum("PoseEasingDirection", "In"),
+		EasingStyle = enum("PoseEasingStyle", "Linear"),
+		MaskWeight = 0,
+		Weight = 1,
+	}
+end)
+
+def("Pose", function(_enum, M): { [string]: any }
+	return {
+		CFrame = M.CFrame.identity,
+	}
+end)
+
+def("NumberPose", function(): { [string]: any }
+	return {
+		Value = 0,
+	}
+end)
+
+def("Keyframe", function(): { [string]: any }
+	return {
+		Time = 0,
+	}
+end)
+
+def("KeyframeMarker", function(): { [string]: any }
+	return {
+		Value = "",
+	}
+end)
+
+def("KeyframeSequence", function(enum): { [string]: any }
+	return {
+		AuthoredHipHeight = 2,
+		Loop = true,
+		Priority = enum("AnimationPriority", "Action"),
+	}
+end)
+
+def("MarkerCurve", function(): { [string]: any }
+	return {
+		Length = 0,
+	}
+end)
+
+def("RotationCurve", function(): { [string]: any }
+	return {
+		Length = 0,
+	}
+end)
+
+def("Constraint", function(_enum, M): { [string]: any }
+	return {
+		Active = false,
+		Attachment0 = nil,
+		Attachment1 = nil,
+		Color = M.BrickColor.new(1001),
+		Enabled = true,
+		Visible = false,
+	}
+end)
+
+def("RopeConstraint", function(): { [string]: any }
+	return {
+		CurrentDistance = 0,
+		Length = 5,
+		Restitution = 0,
+		Thickness = 0.1,
+		WinchEnabled = false,
+		WinchForce = 10000,
+		WinchResponsiveness = 45,
+		WinchSpeed = 2,
+		WinchTarget = 5,
+	}
+end)
+
+def("HingeConstraint", function(enum): { [string]: any }
+	return {
+		ActuatorType = enum("ActuatorType", "None"),
+		AngularResponsiveness = 45,
+		AngularSpeed = 0,
+		AngularVelocity = 0,
+		CurrentAngle = 0,
+		LimitsEnabled = false,
+		LowerAngle = -45,
+		MotorMaxAcceleration = math.huge,
+		MotorMaxTorque = 0,
+		Radius = 0.15,
+		Restitution = 0,
+		ServoMaxTorque = 0,
+		TargetAngle = 0,
+		UpperAngle = 45,
+	}
+end)
+
+def("AlignPosition", function(enum, M): { [string]: any }
+	return {
+		ApplyAtCenterOfMass = false,
+		MaxAxesForce = M.Vector3.new(10000, 10000, 10000),
+		MaxForce = 10000,
+		MaxVelocity = math.huge,
+		Mode = enum("PositionAlignmentMode", "TwoAttachment"),
+		Position = M.Vector3.zero,
+		ReactionForceEnabled = false,
+		Responsiveness = 10,
+		RigidityEnabled = false,
+	}
+end)
+
+def("AlignOrientation", function(enum, M): { [string]: any }
+	return {
+		AlignType = enum("AlignType", "AllAxes"),
+		CFrame = M.CFrame.identity,
+		MaxAngularVelocity = math.huge,
+		MaxTorque = 10000,
+		Mode = enum("OrientationAlignmentMode", "TwoAttachment"),
+		PrimaryAxisOnly = false,
+		ReactionTorqueEnabled = false,
+		Responsiveness = 10,
+		RigidityEnabled = false,
+	}
+end)
+
+def("AngularVelocity", function(enum, M): { [string]: any }
+	return {
+		AngularVelocity = M.Vector3.zero,
+		MaxTorque = 0,
+		ReactionTorqueEnabled = false,
+		RelativeTo = enum("ActuatorRelativeTo", "World"),
+	}
+end)
+
+def("NoCollisionConstraint", function(): { [string]: any }
+	return {
+		Enabled = true,
+		Part0 = nil,
+		Part1 = nil,
+	}
+end)
+
+def("Atmosphere", function(_enum, M): { [string]: any }
+	return {
+		Color = M.Color3.fromRGB(199, 170, 107),
+		Decay = M.Color3.fromRGB(92, 60, 13),
+		Density = 0.3,
+		Glare = 0,
+		Haze = 0,
+		Offset = 0,
+	}
+end)
+
+def("Smoke", function(_enum, M): { [string]: any }
+	return {
+		Color = M.Color3.new(1, 1, 1),
+		Enabled = true,
+		Opacity = 0.5,
+		RiseVelocity = 1,
+		Size = 1,
+		TimeScale = 1,
+	}
+end)
+
+def("Sparkles", function(_enum, M): { [string]: any }
+	return {
+		Enabled = true,
+		SparkleColor = M.Color3.fromRGB(144, 25, 255),
+		TimeScale = 1,
+	}
+end)
+
+def("SelectionPointLasso", function(_enum, M): { [string]: any }
+	return {
+		Color3 = M.Color3.fromRGB(13, 105, 172),
+		Humanoid = nil,
+		Point = M.Vector3.zero,
+		Visible = true,
+	}
+end)
+
+def("BodyGyro", function(_enum, M): { [string]: any }
+	return {
+		CFrame = M.CFrame.identity,
+		D = 500,
+		MaxTorque = M.Vector3.new(400000, 0, 400000),
+		P = 3000,
+	}
+end)
+
+def("BodyForce", function(_enum, M): { [string]: any }
+	return {
+		Force = M.Vector3.new(0, 1, 0),
+	}
+end)
+
+def("IKControl", function(enum, M): { [string]: any }
+	return {
+		ChainRoot = nil,
+		Enabled = true,
+		EndEffector = nil,
+		EndEffectorOffset = M.CFrame.identity,
+		Offset = M.CFrame.identity,
+		Pole = nil,
+		Priority = 0,
+		SmoothTime = 0.2,
+		Target = nil,
+		Type = enum("IKControlType", "Transform"),
+		Weight = 1,
+	}
+end)
+
+def("PathfindingLink", function(): { [string]: any }
+	return {
+		Attachment0 = nil,
+		Attachment1 = nil,
+		IsBidirectional = true,
+		Label = "",
+	}
+end)
+
+def("PathfindingModifier", function(): { [string]: any }
+	return {
+		Label = "",
+		PassThrough = false,
+	}
+end)
+
 local NULLABLE_PROPS: { [string]: { [string]: boolean } } = {
+	BasePart = { CustomPhysicalProperties = true },
+	Seat = { Occupant = true },
+	VehicleSeat = { Occupant = true },
 	BindableFunction = { OnInvoke = true },
 	RemoteFunction = { OnClientInvoke = true, OnServerInvoke = true },
 	ObjectValue = { Value = true },
@@ -2003,6 +2721,20 @@ local NULLABLE_PROPS: { [string]: { [string]: boolean } } = {
 	Constraint = { Attachment0 = true, Attachment1 = true },
 	WeldConstraint = { Part0 = true, Part1 = true },
 	JointInstance = { Part0 = true, Part1 = true },
+	Beam = { Attachment0 = true, Attachment1 = true },
+	Trail = { Attachment0 = true, Attachment1 = true },
+	BillboardGui = { Adornee = true },
+	SurfaceGui = { Adornee = true },
+	Highlight = { Adornee = true },
+	SelectionBox = { Adornee = true },
+	CompressorSoundEffect = { SideChain = true },
+	AccessoryDescription = { Instance = true },
+	DragDetector = { ReferenceInstance = true },
+	NoCollisionConstraint = { Part0 = true, Part1 = true },
+	SelectionPointLasso = { Humanoid = true },
+	IKControl = { ChainRoot = true, EndEffector = true, Pole = true, Target = true },
+	PathfindingLink = { Attachment0 = true, Attachment1 = true },
+	Mouse = { Target = true, TargetFilter = true },
 	Model = { PrimaryPart = true },
 	Sound = { SoundGroup = true },
 	GuiObject = {
@@ -2012,7 +2744,7 @@ local NULLABLE_PROPS: { [string]: { [string]: boolean } } = {
 		NextSelectionRight = true,
 		NextSelectionUp = true,
 	},
-	Workspace = { CurrentCamera = true },
+	Workspace = { CurrentCamera = true, Terrain = true },
 	Players = { LocalPlayer = true },
 }
 
@@ -2048,6 +2780,8 @@ function defaults.build(className: string, enumFn: (string, string) -> any, M: a
 		ClassName = className,
 		Parent = nil,
 		Archivable = true,
+		DefinesCapabilities = false,
+		IsInSandbox = false,
 	}
 	for i = #chain, 1, -1 do
 		local builder = CLASS_PROPS[chain[i]]

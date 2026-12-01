@@ -113,6 +113,85 @@ function json.encode(val: any): string
 	return encodeValue(val, {})
 end
 
+local function encodeRobloxNumber(val: number): string
+	if val ~= val then
+		return '{"m":null,"t":"numeric","v":"nan"}'
+	elseif val == math.huge then
+		return '{"m":null,"t":"numeric","v":"inf"}'
+	elseif val == -math.huge then
+		return '{"m":null,"t":"numeric","v":"-inf"}'
+	elseif val == 0 then
+		if 1 / val < 0 then
+			return "-0"
+		end
+		return "0"
+	end
+	if val == math.floor(val) and math.abs(val) < 9007199254740992 then
+		return string.format("%.0f", val)
+	end
+	local s = tostring(val)
+	s = (string.gsub(s, "e%+0*(%d+)", "e%1"))
+	s = (string.gsub(s, "e%-0*(%d+)", "e-%1"))
+	return s
+end
+
+local function encodeRobloxValue(val: any, seen: { [any]: boolean }): string
+	local t = type(val)
+	if val == nil then
+		return "null"
+	elseif t == "boolean" then
+		return if val then "true" else "false"
+	elseif t == "number" then
+		return encodeRobloxNumber(val)
+	elseif t == "string" then
+		return encodeString(val)
+	elseif t == "buffer" then
+		local z = crypto.zstdCompress(buffer.tostring(val :: buffer))
+		local zb64 = crypto.base64Encode(z)
+		return '{"m":null,"t":"buffer","zbase64":' .. encodeString(zb64) .. "}"
+	elseif t == "table" then
+		if seen[val] then
+			error("tables cannot be cyclic", 0)
+		end
+		seen[val] = true
+		local n = #(val :: { any })
+		local parts: { string } = {}
+		if n > 0 then
+			for i = 1, n do
+				table.insert(parts, encodeRobloxValue(val[i], seen))
+			end
+			seen[val] = nil
+			return "[" .. table.concat(parts, ",") .. "]"
+		elseif next(val :: { [any]: any }) == nil then
+			seen[val] = nil
+			return "[]"
+		else
+			local entries: { { sk: string, k: any } } = {}
+			for k in val :: { [any]: any } do
+				if type(k) == "string" or type(k) == "number" then
+					table.insert(entries, { sk = tostring(k), k = k })
+				else
+					error("Cannot encode table with non-string/number key to JSON", 0)
+				end
+			end
+			table.sort(entries, function(a: { sk: string, k: any }, b: { sk: string, k: any }): boolean
+				return a.sk < b.sk
+			end)
+			for _, entry in entries do
+				table.insert(parts, encodeString(entry.sk) .. ":" .. encodeRobloxValue(val[entry.k], seen))
+			end
+			seen[val] = nil
+			return "{" .. table.concat(parts, ",") .. "}"
+		end
+	else
+		error("Cannot encode type '" .. typeof(val) .. "' to JSON", 0)
+	end
+end
+
+function json.robloxEncode(val: any): string
+	return encodeRobloxValue(val, {})
+end
+
 local function skipWs(s: string, pos: number): number
 	local _, nxt = string.find(s, "^[ \t\r\n]*", pos)
 	return (nxt :: number) + 1
@@ -320,6 +399,17 @@ function json.decode(s: string): any
 	pos = skipWs(s, pos)
 	if pos <= #s then
 		error("Trailing characters in JSON at position " .. pos, 0)
+	end
+	return val
+end
+
+function json.robloxDecode(s: string): any
+	if type(s) ~= "string" then
+		error("Expected string argument to JSONDecode", 0)
+	end
+	local ok, val = pcall(json.decode, s)
+	if not ok then
+		error("Can't parse JSON", 0)
 	end
 	return val
 end

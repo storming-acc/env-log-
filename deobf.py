@@ -545,12 +545,48 @@ def detect_obfuscator(source: str) -> DetectionResult:
                 add("IronBrew2", "IronBrew2 base-36 LZW / reader signature", True)
         except Exception:
             pass
+    if (
+        "IronBrew2" not in obfs
+        and len(source) > 1500
+        and re.search(r"string\.byte", source[:2048])
+        and re.search(r"string\.char", source[:2048])
+        and re.search(r"math\.ldexp", source[:2048])
+        and re.search(r"getfenv", source[:2048])
+    ):
+        add("IronBrew2", "IronBrew2 stripped deserializer signature", True)
 
     # Prometheus signatures
     if re.search(r"protected\s+(?:with|using)\s+Prometheus|Prometheus\s+Obfuscator", source, re.I):
         add("Prometheus", "Prometheus watermark", True)
     if re.search(r"local\s+v\d+\s*=\s*\{", source) and re.search(r"for\s+v\d+\s*=\s*1\s*,\s*#v\d+", source):
         add("Prometheus", "Prometheus array-shuffle/VM pattern (v0/v1 loops)", False)
+    if re.search(r'^return\s*\(\s*function\s*\(\s*\.\.\.\s*\)\s*local\s+[A-Za-z_]\w*\s*=\s*\{\s*"\\[0-9]{3}', source[:512]):
+        add("Prometheus", "Prometheus escaped string-pool header", True)
+
+    # Voltfuscator signatures
+    if re.search(r"Voltfuscator\s+v?[\d.]+", source, re.I) or (
+        "% 65521" in source[:32768] and "% 2147483647" in source[:32768]
+    ):
+        add("Voltfuscator", "Voltfuscator header/LCG record decoder", True)
+
+    # wYnFuscate signatures
+    if "wYnFuscate" in source or "wynfuscate" in source.lower():
+        add("wYnFuscate", "wYnFuscate watermark/signature", True)
+
+    # Boronide / Centurion / Fulcrum / SynapseXen signatures
+    if re.search(r"Boronide", source, re.I):
+        add("Boronide", "Boronide watermark", True)
+    if re.search(r"Centurion\s*v?[\d.]+|obfuscated\s+using\s+Centurion", source, re.I):
+        add("Centurion", "Centurion watermark", True)
+    if re.search(r"Fulcrum", source, re.I) and len(source) > 1000:
+        add("Fulcrum", "Fulcrum marker", True)
+    if re.search(r"Synapse\s*Xen|SynapseXen", source, re.I):
+        add("SynapseXen", "SynapseXen watermark", True)
+
+    # Luraph VM table shape without header
+    if "Luraph" not in obfs and len(source) > 1500 and "return setmetatable({" in source[:65536]:
+        if re.search(r"\[\d+\]=(?:bit32|buffer|string|table|math)\.\w+", source[:65536]):
+            add("Luraph", "Luraph VM dispatch table signature", True)
 
     # 77fuscator signatures
     if re.search(r"77fuscator|77f\b", source, re.I) or (
@@ -592,8 +628,8 @@ def detect_obfuscator(source: str) -> DetectionResult:
     # WeAreDevs / LuaObfuscator / generic obfuscators
     if re.search(r"wearedevs\.net/obfuscator|WeAreDevs", source, re.I):
         add("WeAreDevs", "WeAreDevs obfuscator watermark", False)
-    if re.search(r"LuaObfuscator\.com|LuaObfuscator", source, re.I):
-        add("LuaObfuscator", "LuaObfuscator watermark", False)
+    if re.search(r"LuaObfuscator\.com|LuaObfuscator", source, re.I) or "LOL!" in source[:4096]:
+        add("LuaObfuscator", "LuaObfuscator watermark/VM header", "LOL!" in source[:4096])
 
     # Generic heuristics: heavy confusables / escapes / string.char / loadstring
     if re.search(r"\b[Il1]{8,}\b", source):

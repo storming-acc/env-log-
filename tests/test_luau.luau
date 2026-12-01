@@ -616,6 +616,42 @@ do
 			local p2d = Instance.new("Path2D")
 			p2d:SetControlPoints({ Path2DControlPoint.new(UDim2.fromOffset(0, 0)), Path2DControlPoint.new(UDim2.fromOffset(100, 0)) })
 			assert(p2d:GetLength() > 99)
+
+			-- Path2D pixel-space tangent scaling in non-square GuiBase2d parent
+			local sg = Instance.new("ScreenGui")
+			local frm = Instance.new("Frame")
+			frm.Size = UDim2.fromOffset(200, 100)
+			frm.Parent = sg
+			local scaledPath = Instance.new("Path2D")
+			scaledPath.Parent = frm
+			scaledPath:SetControlPoints({
+				Path2DControlPoint.new(UDim2.fromScale(0, 0)),
+				Path2DControlPoint.new(UDim2.fromScale(1, 1)),
+			})
+			local tang = scaledPath:GetTangentOnCurve(0.5)
+			assert(math.abs(tang.X - (2 / math.sqrt(5))) < 1e-4 and math.abs(tang.Y - (1 / math.sqrt(5))) < 1e-4)
+			sg:Destroy()
+
+			-- Coroutine signal:Wait() yields without pending tasks and resumes on Fire() or dies on task.cancel()
+			local be = Instance.new("BindableEvent")
+			local gotSignal = nil
+			local coWait = coroutine.create(function()
+				gotSignal = be.Event:Wait()
+			end)
+			assert(coroutine.resume(coWait))
+			assert(coroutine.status(coWait) == "suspended" and gotSignal == nil)
+			be:Fire("woken")
+			assert(coroutine.status(coWait) == "dead" and gotSignal == "woken")
+
+			local cancelledDone = false
+			local coCancel = coroutine.create(function()
+				game.Changed:Wait()
+				cancelledDone = true
+			end)
+			assert(coroutine.resume(coCancel))
+			assert(coroutine.status(coCancel) == "suspended" and not cancelledDone)
+			task.cancel(coCancel)
+			assert(coroutine.status(coCancel) == "dead" and not cancelledDone)
 		]],
 	})
 	check(r7.ok and r7.runtimeError == nil, `runTarget Roblox fidelity failed: {tostring(r7.runtimeError)}`)
@@ -808,6 +844,230 @@ do
 		]],
 	})
 	check(rCustomExec.ok and rCustomExec.runtimeError == nil, `custom executor name failed: {tostring(rCustomExec.runtimeError)}`)
+
+	-- Roblox parity regression coverage (PCG32 Random, JSONEncode, ValueBase/CollectionService, BindableFunction, Animation/Constraints, Stepped/physics/clock)
+	local rParity = runTarget({
+		strictMembers = true,
+		executor = false,
+		source = [[
+			-- Random PCG32 NextUnitVector
+			local u = Random.new(1):NextUnitVector()
+			assert(u.X == 0.42857980728149414 and u.Y == -0.10929630696773529 and u.Z == 0.8968688249588013)
+
+			-- HttpService:JSONEncode & JSONDecode edge semantics
+			local http = game:GetService("HttpService")
+			assert(http:JSONEncode({}) == "[]" and next(http:JSONDecode("{}")) == nil)
+			assert(http:JSONEncode({ [1] = 1, [3] = 3 }) == "[1]" and http:JSONEncode({ [2] = 5 }) == '{"2":5}')
+			assert(http:JSONEncode({ a = 1, [1] = 2 }) == "[2]" and http:JSONEncode({ ["1"] = "a", [1] = "b" }) == '["b"]')
+			assert(http:JSONEncode({ 0 / 0 }) == '[{"m":null,"t":"numeric","v":"nan"}]')
+			assert(http:JSONEncode({ math.huge }) == '[{"m":null,"t":"numeric","v":"inf"}]')
+			assert(http:JSONEncode({ -math.huge }) == '[{"m":null,"t":"numeric","v":"-inf"}]')
+			assert(http:JSONEncode({ 1.5, -0.0, 1e300 }) == "[1.5,-0,1e300]")
+			local decOk, decErr = pcall(http.JSONDecode, http, "bad_json")
+			assert(not decOk and tostring(decErr) == "Can't parse JSON")
+			local cyc = {}
+			cyc.self = cyc
+			local encOk, encErr = pcall(http.JSONEncode, http, cyc)
+			assert(not encOk and tostring(encErr) == "tables cannot be cyclic")
+
+			-- ValueBase.Changed fires only on Value
+			local iv = Instance.new("IntValue")
+			local changedVals = {}
+			iv.Changed:Connect(function(v) table.insert(changedVals, v) end)
+			iv.Value = 7
+			iv.Name = "Renamed"
+			iv.Value = 8
+			assert(#changedVals == 2 and changedVals[1] == 7 and changedVals[2] == 8)
+
+			-- CollectionService:GetTagged filters to DataModel descendants
+			local cs = game:GetService("CollectionService")
+			local taggedPart = Instance.new("Part")
+			cs:AddTag(taggedPart, "TagScope")
+			assert(cs:HasTag(taggedPart, "TagScope") and #cs:GetTagged("TagScope") == 0)
+			taggedPart.Parent = workspace
+			assert(#cs:GetTagged("TagScope") == 1 and cs:GetTagged("TagScope")[1] == taggedPart)
+			taggedPart.Parent = nil
+			assert(#cs:GetTagged("TagScope") == 0 and cs:HasTag(taggedPart, "TagScope"))
+
+			-- BindableFunction multi-argument invocation with table + Instance
+			local bf = Instance.new("BindableFunction")
+			local refFolder = Instance.new("Folder")
+			refFolder.Name = "Ref"
+			local payload = setmetatable({ [1] = "alpha", [2] = { k = 99 } }, { __tostring = function() return "x" end })
+			bf.OnInvoke = function(t, o)
+				return t, o
+			end
+			local rt, ro = bf:Invoke(payload, refFolder)
+			assert(rt[1] == "alpha" and rt[2].k == 99 and ro == refFolder)
+
+			-- Animation/constraint/emitter class properties & methods
+			local mc = Instance.new("MarkerCurve")
+			mc:InsertMarkerAtTime(0.5, "a")
+			mc:InsertMarkerAtTime(1.5, "b")
+			assert(mc.Length == 2 and #mc:Clone():GetMarkers() == 2)
+			local kf = Instance.new("Keyframe")
+			kf.Time = 2.5
+			local km = Instance.new("KeyframeMarker")
+			km.Value = "v1"
+			kf:AddMarker(km)
+			assert(#kf:Clone():GetMarkers() == 1 and kf:Clone():GetMarkers()[1].Value == "v1")
+			local ks = Instance.new("KeyframeSequence")
+			ks:AddKeyframe(kf)
+			assert(#ks:Clone():GetKeyframes() == 1)
+			local rc = Instance.new("RotationCurve")
+			assert(rc.Length == 0)
+			local rp = Instance.new("RopeConstraint")
+			rp.WinchSpeed = 13.5
+			assert(rp:Clone().WinchSpeed == 13.5)
+			local av = Instance.new("AngularVelocity")
+			av.MaxTorque = 33.5
+			assert(av:Clone().MaxTorque == 33.5)
+			local pe = Instance.new("ParticleEmitter")
+			pe.LightEmission = 0.5
+			pe:Emit(4)
+			pe:Clear()
+			local atm = Instance.new("Atmosphere")
+			atm.Density = 0.4
+			assert(atm:Clone().Density == 0.4)
+			local dd = Instance.new("DragDetector")
+			dd.MaxDragAngle = 45
+			assert(dd:Clone().MaxDragAngle == 45)
+			local sm = Instance.new("Smoke")
+			sm.Opacity = 0.6
+			assert(sm:Clone().Opacity == 0.6)
+			local bg = Instance.new("BodyGyro")
+			bg.P = 3500
+			assert(bg:Clone().P == 3500)
+			local sf = Instance.new("ScrollingFrame")
+			sf.ScrollBarImageTransparency = 0.5
+			assert(sf:Clone().ScrollBarImageTransparency == 0.5)
+			local il = Instance.new("ImageLabel")
+			il.SliceScale = 2
+			assert(il:Clone().SliceScale == 2)
+			local ac = Instance.new("AnimationConstraint")
+			ac.AngularStrength = 0.5
+			assert(ac:Clone().AngularStrength == 0.5)
+			local rules = Instance.new("AvatarAbilityRules")
+			rules.EnableCrouching = false
+			assert(rules:Clone().EnableCrouching == false)
+
+			-- DataType validation & clamping + virtual time stepping
+			assert(not pcall(NumberRange.new, 10, 2))
+			assert(NumberRange.new(1 + 2^-24, 2).Min == 1)
+			assert(not pcall(NumberSequence.new, { NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.8, 2) }))
+			local pp = PhysicalProperties.new(-5, -2, -1, -10, -10)
+			assert(math.abs(pp.Density - 0.0001) < 1e-6 and pp.Friction == 0 and pp.Elasticity == 0)
+			local rcpList = { refFolder }
+			local rcp = RaycastParams.new()
+			rcp.FilterDescendantsInstances = rcpList
+			table.insert(rcpList, taggedPart)
+			assert(#rcp.FilterDescendantsInstances == 1)
+
+			-- Stepped / GetServerTimeNow / os.time / AssemblyLinearVelocity across coroutine task.wait
+			local done = false
+			coroutine.wrap(function()
+				local RunService = game:GetService("RunService")
+				local steps = 0
+				local lastT = nil
+				local movedT = false
+				local c = RunService.Stepped:Connect(function(t)
+					steps += 1
+					if lastT ~= nil and t ~= lastT then movedT = true end
+					lastT = t
+				end)
+				local p = Instance.new("Part")
+				p.Anchored = false
+				p.CanCollide = false
+				p.Position = Vector3.new(0, 14000, 0)
+				p.Parent = workspace
+				p.AssemblyLinearVelocity = Vector3.new(60, 0, 0)
+				local a = p.Position
+				local t0 = os.time()
+				local s0 = workspace:GetServerTimeNow()
+				task.wait(1.1)
+				c:Disconnect()
+				assert(steps > 1 and movedT)
+				assert(p.Position.X > a.X + 0.5)
+				assert(os.time() > t0)
+				assert(workspace:GetServerTimeNow() - s0 > 0.5)
+				p:Destroy()
+				done = true
+			end)()
+			task.wait(1.2)
+			assert(done)
+			print("parity_ok")
+		]],
+	})
+	check(rParity.ok and rParity.rawPrints[1] == "parity_ok", `Roblox parity failed: {tostring(rParity.runtimeError)}`)
+
+	-- 24. traceStdlib under debug.info("[C]", -1) provenance check + client-mode isolation
+	local rTrace = runTarget({
+		executor = false,
+		traceStdlib = true,
+		source = [[
+			-- Verify no executor globals leak in client mode
+			assert(getgenv == nil and hookfunction == nil and newcclosure == nil and writefile == nil)
+
+			-- Host library provenance oracle check across traced stdlib hooks
+			local expected = {
+				{ string.char, "char" },
+				{ string.sub, "sub" },
+				{ table.concat, "concat" },
+				{ table.unpack, "unpack" },
+				{ unpack, "unpack" },
+				{ tostring, "tostring" },
+				{ tonumber, "tonumber" },
+				{ select, "select" },
+				{ loadstring, "loadstring" },
+				{ debug.info, "info" },
+			}
+			for _, item in expected do
+				local s, l, n, a, v, f = debug.info(item[1], "slnaf")
+				assert(s == "[C]", "expected [C], got " .. tostring(s))
+				assert(l == -1, "expected -1, got " .. tostring(l))
+				assert(n == item[2], "expected name " .. item[2] .. ", got " .. tostring(n))
+				assert(a == 0 and v == true)
+				assert(rawequal(f, item[1]), "identity mismatch for " .. item[2])
+			end
+
+			local function userFn() end
+			local us, ul = debug.info(userFn, "sl")
+			assert(us ~= "[C]" and type(ul) == "number" and ul > 0)
+
+			assert(table.isfrozen(string) and table.isfrozen(table))
+
+			-- xpcall frame provenance on traced stdlib failure
+			local caughtSrc, caughtLine, caughtFn
+			local okSub = xpcall(string.sub, function()
+				caughtSrc, caughtLine, caughtFn = debug.info(2, "slf")
+			end, {} :: any, 1)
+			assert(not okSub)
+			assert(caughtSrc == "[C]" and caughtLine == -1 and rawequal(caughtFn, string.sub))
+
+			-- Actual stdlib decoding & dynamic chunk logging
+			local a = string.char(68, 69, 67, 79, 68, 69, 68)
+			local b = table.concat({ "Pl", "ay", "ers" })
+			local c = string.sub("prefix_SecretToken_suffix", 8, 18)
+			local chunk = assert(loadstring("return 21 * 2"))
+			assert(chunk() == 42)
+			assert(tonumber("42") == 42 and tostring(42) == "42" and select("#", unpack({ 10, nil, 30 })) == 3)
+			print(a, b, c)
+		]],
+	})
+	check(rTrace.ok and rTrace.rawPrints[1] == "DECODED\tPlayers\tSecretToken", `traceStdlib failed: {tostring(rTrace.runtimeError)}`)
+	local sawChar = false
+	local sawConcat = false
+	local sawSub = false
+	local sawLoad = false
+	for _, ev in rTrace.events do
+		if ev.kind == "stdlib" then
+			if string.find(ev.text, 'string.char -> "DECODED"', 1, true) then sawChar = true end
+			if string.find(ev.text, 'table.concat -> "Players"', 1, true) then sawConcat = true end
+			if string.find(ev.text, 'string.sub -> "SecretToken"', 1, true) then sawSub = true end
+			if string.find(ev.text, 'loadstring("return 21 * 2")', 1, true) then sawLoad = true end
+		end
+	end
+	check(sawChar and sawConcat and sawSub and sawLoad, "traceStdlib missing expected stdlib decode events")
 end
 
 print(`ALL LUAU TESTS PASSED ({passed} checks)`)

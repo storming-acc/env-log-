@@ -41,18 +41,19 @@ LUAU_EXECUTABLE=/path/to/luau python3 envlog.py script.luau
 - `-O, --opt {0,1,2}`: Luau compiler optimization level (default `1`)
 - `--json`: Emit structured JSON (`events`, `raw_prints`, `summary`, errors) to stdout
 - `--raw`: Emit only raw `print`/`warn` output to stdout
-- `--filter KINDS`: Comma-separated event kinds (`create,set,call,getservice,get,httpget,httppost,print,warn,return`)
+- `--filter KINDS`: Comma-separated event kinds (`create,set,call,getservice,get,httpget,httppost,print,warn,stdlib,return`)
 - `--log-reads`: Also log `Instance` property reads
 - `--log-unknown`: Include unknown `Instance` property accesses in `SUMMARY`
 - `--no-summary`: Suppress `SUMMARY` on stderr
 - `--strict-exit`: Exit with status `1` if the script throws a runtime error
 - `--strict-members`: Error on unknown `Instance` member accesses (Roblox strict mode)
-- `--executor`: Enable Roblox executor (UNC) globals (`getgenv`, `getrenv`, `gethui`, `cloneref`, `crypt`, `Drawing`, `request`, in-memory virtual FS, etc.) — enabled by default
-- `--no-executor`: Run in standard Roblox client mode without executor globals
+- `--trace-stdlib`: Wrap key stdlib decoders (`string.char`, `string.sub`, `table.concat`, `table.unpack`, `tostring`, `tonumber`, `select`, `loadstring`) under `debug.info` `"[C]"` masking and log decoded constants (`stdlib` events)
+- `--executor`: Enable Roblox executor (UNC) globals (`getgenv`, `getrenv`, `gethui`, `cloneref`, `crypt`, `Drawing`, `request`, in-memory virtual FS, etc.) — enabled by default in the CLI
+- `--no-executor`: Run in standard Roblox client mode without executor globals (recommended for normal Roblox scripts and scripts with startup executor blacklists)
 - `--executor-name NAME`: Executor name returned by `identifyexecutor()` / `getexecutorname()` (default `"Wave"`)
 - `--deobf`: Apply static deobfuscation (auto-routing to specialized devirtualizers + generic simplification passes) before execution
 - `--deobf-only`: Run static deobfuscation only and emit simplified Luau source without executing
-- `--deobf-tool TOOL`: Force a specific specialized static deobfuscator (`auto`, `generic`, `moonsec`, `ib2`, `f77`, `prometheus`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `arcway`, `luau_vm_v3`)
+- `--deobf-tool TOOL`: Force a specific specialized static deobfuscator (`auto`, `generic`, `luraph`, `moonsec`, `moonsec_axom`, `ib2`, `ib2_axom`, `f77`, `prometheus`, `prom_axom`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `voltfuscator`, `wynfuscate`, `arcway`, `luau_vm_v3`)
 - `--list-deobfs`: List all integrated static deobfuscators and runtime availability
 - `--detect-obf`: Detect obfuscator watermarks/signatures without executing
 - `--no-rename`: Keep original confusable identifier names during `--deobf`/`--deobf-only`
@@ -124,11 +125,35 @@ SUMMARY	events=5	ops=665	instances=1	class:Backpack=1	class:Camera=1	class:DataM
   `--log-unknown` or `--json`) so scripts degrade gracefully without crashing
   or receiving fabricated values.
 
+## Client vs. Executor Mode & Observation Boundary
+
+- **Two distinct surfaces (`--no-executor` vs. `--executor`)**: Exploit scripts
+  call executor globals (`getgenv`, `hookfunction`, `writefile`, `Drawing`,
+  etc.), while standard Roblox client scripts—including protected client scripts
+  with startup executor blacklists—abort or alter execution if any executor
+  global is non-`nil`. Pass `--no-executor` on the CLI when running non-executor
+  client scripts. The HTTP server (`api_server.py`) defaults to `env="auto"`,
+  which runs `--no-executor` first and only retries with `--executor` if a script
+  errors on a missing executor global; pass `"env": "client"` or `"env": "executor"`
+  to enforce either mode explicitly.
+- **What `envlog` observes (and its limits)**: `envlog` logs actions that cross
+  the Roblox host boundary (`Instance` creation, property writes, signals,
+  service calls, HTTP requests, `print`/`warn`). Purely internal Lua computation
+  or constant decoding is not logged by default; pass `--trace-stdlib` (or
+  `"trace_stdlib": true` in the API) to log decoded `string.char`/`string.sub`/
+  `table.concat`/`loadstring` outputs while keeping `debug.info(fn, "slnaf")`
+  returning `"[C]", -1` via the sandbox's `safeInfo` stand-in oracle. Scripts
+  that abort on startup integrity probes (`debug.info`, environment checks,
+  missing live `PlaceId`/server assets) or decode constants without calling
+  tracked stdlib APIs remain outside dynamic observation and should be paired
+  with `--deobf` / `--deobf-only` static lifting.
+
 ## Files
 
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
-- `deobf.py` — Obfuscator detector and static deobfuscation/routing orchestrator (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `77fuscator`, `PSU`, `Prometheus`, `Hercules`, `Clyde`, `Ironveil`, `SnowVeil`, `Arcway`, `WeAreDevs`, `LuaObfuscator`: auto-routes to specialized VM lifters in `deobfuscators/` and falls back to multi-pass static simplification, CFF unflattening, string/constant folding, and formatting)
-- `deobfuscators/` — Unified registry and 13 integrated static deobfuscators (`moonsec`, `ib2`, `f77`, `prometheus`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `arcway`, `luau_vm_v3`) plus shared Lua 5.1 AST & bytecode IR/lifter (`lua_ast.py`, `luac_lift.py`); see `deobfuscators/README.md`
+- `api_server.py` — Zero-dependency HTTP API and Web UI (`0.0.0.0:8000`, `--ttl 300` auto-stop, GitHub/Gist link resolution)
+- `deobf.py` — Obfuscator detector and static deobfuscation/routing orchestrator (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `77fuscator`, `PSU`, `Prometheus`, `Hercules`, `Clyde`, `Ironveil`, `SnowVeil`, `Arcway`, `Voltfuscator`, `wYnFuscate`, `Boronide`, `Centurion`, `Fulcrum`, `SynapseXen`, `WeAreDevs`, `LuaObfuscator`: auto-routes to specialized VM lifters in `deobfuscators/` and falls back to multi-pass static simplification, CFF unflattening, string/constant folding, and formatting)
+- `deobfuscators/` — Unified registry and 19 integrated static/hybrid deobfuscators (`luraph`, `moonsec`, `moonsec_axom`, `ib2`, `ib2_axom`, `f77`, `prometheus`, `prom_axom`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `voltfuscator`, `wynfuscate`, `arcway`, `luau_vm_v3`) plus shared Lua 5.1 AST & bytecode IR/lifter (`lua_ast.py`, `luac_lift.py`, `_vendor/`); see `deobfuscators/README.md`
 - `run_target.luau` — Target compiler/runner, coroutine/environment isolation, and `task` scheduler
 - `sandbox.luau` — Roblox `Instance`, `Enum`, signal, service, and event logger runtime
 - `executor.luau` — Virtual executor (UNC) globals and in-memory filesystem (enabled by default)
@@ -139,6 +164,7 @@ SUMMARY	events=5	ops=665	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 - `json.luau` — Strict JSON encoder/decoder for `HttpService` and IPC
 - `tests/test_luau.luau` — Luau unit & integration test suite
 - `tests/test_cli.py` — End-to-end CLI test suite
+- `tests/test_api.py` — HTTP API, env mode (`auto`/`client`/`executor`), and TTL shutdown test suite
 - `tests/test_deobf.py` — Static deobfuscator unit & semantic-equivalence tests
 - `tests/test_specialized_deobfs.py` — Specialized devirtualizer & CLI routing test suite
 

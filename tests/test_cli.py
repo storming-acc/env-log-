@@ -322,6 +322,30 @@ class EnvlogCliTests(unittest.TestCase):
         self.assertEqual(rd_json["raw_prints"], ["Hi\t14"])
         self.assertIn("Luraph", rd_json["deobf"]["obfuscators"])
 
+    def test_trace_stdlib_under_no_executor_and_provenance(self) -> None:
+        script = (
+            b"assert(getgenv == nil and hookfunction == nil and writefile == nil)\n"
+            b'for _, fn in {string.char, string.sub, table.concat, tostring, select, unpack, debug.info} do\n'
+            b'    local s, l = debug.info(fn, "sl")\n'
+            b'    assert(s == "[C]" and l == -1, "provenance check failed")\n'
+            b"end\n"
+            b"local decoded = string.char(72, 101, 108, 108, 111)\n"
+            b'local svc = table.concat({"Play", "ers"})\n'
+            b"print(decoded, svc)\n"
+        )
+        res = run_cli(
+            ["-", "--no-executor", "--trace-stdlib", "--json"],
+            stdin_bytes=script,
+            luau_bin=self.luau_bin,
+        )
+        self.assertEqual(res.returncode, 0)
+        data = json.loads(res.stdout.decode("utf-8"))
+        self.assertTrue(data["ok"], msg=f"runtime_error={data.get('runtime_error')}")
+        self.assertEqual(data["raw_prints"], ["Hello\tPlayers"])
+        stdlib_texts = [e["text"] for e in data["events"] if e["kind"] == "stdlib"]
+        self.assertTrue(any('string.char -> "Hello"' in t for t in stdlib_texts), msg=str(stdlib_texts))
+        self.assertTrue(any('table.concat -> "Players"' in t for t in stdlib_texts), msg=str(stdlib_texts))
+
     def test_invalid_cli_args(self) -> None:
         self.assertEqual(run_cli(["missing_file_xyz.luau"], luau_bin=self.luau_bin).returncode, 1)
         self.assertEqual(run_cli(["-", "--timeout", "-1"], stdin_bytes=b"", luau_bin=self.luau_bin).returncode, 2)

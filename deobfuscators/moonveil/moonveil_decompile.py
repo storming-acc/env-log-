@@ -2987,9 +2987,10 @@ def beta_main(base, src):
 
 def main():
     base = os.path.dirname(os.path.abspath(__file__))
-    outdir = os.environ.get("MOONVEIL_OUT_DIR") or base
-    os.makedirs(outdir, exist_ok=True)
     target = sys.argv[1] if len(sys.argv) > 1 else os.path.join(base, "moonveil.lua")
+    arg_outdir = os.path.dirname(os.path.abspath(sys.argv[2])) if len(sys.argv) > 2 else None
+    outdir = os.environ.get("MOONVEIL_OUT_DIR") or arg_outdir or base
+    os.makedirs(outdir, exist_ok=True)
     out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(outdir, "moonveil_decompiled.lua")
     src = open(target, encoding="latin-1").read()
 
@@ -3005,7 +3006,18 @@ def main():
 
     d = detect(src)
     if not d:
-        print("[!] could not detect the interpreter")
+        print("[!] could not detect the interpreter; trying string extraction fallback...")
+        try:
+            res, err = mauto.process(target, 60)
+        except (RuntimeError, OSError) as e:
+            res, err = None, str(e)
+        if res and res.get("strings"):
+            spath = os.path.join(outdir, "moonveil_strings.txt")
+            with open(spath, "w", encoding="utf-8") as h:
+                h.write("-- string extractor (fallback) made by 2zvh\n")
+                h.write("\n".join(res["strings"]))
+            print("[*] recovered {0} strings ({1} proto tables) -> {2}".format(
+                len(res["strings"]), res["tables"], spath))
         return
     print("[*] interpreter: regs={regs} code={code} pc={pc} instr={instr}".format(**d))
 

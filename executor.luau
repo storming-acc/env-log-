@@ -44,7 +44,7 @@ local function base64Encode(data: string): string
 end
 
 local function base64Decode(data: string): string
-	return crypto.base64Decode(data, false)
+	return crypto.base64Decode(data, true)
 end
 
 local function sha256Hex(msg: string): string
@@ -344,9 +344,13 @@ function executor.install(ctx: ExecutorContext)
 			error(`invalid argument #1 to 'clonefunction' (function expected, got {env.typeof_fn(fn)})`, 0)
 		end
 		if iscclosureFn(fn) then
-			return function(...: any): ...any
+			local clonedC = function(...: any): ...any
 				return (fn :: (...any) -> ...any)(...)
 			end
+			if env.cFuncNames[fn] then
+				env.cFuncNames[clonedC] = env.cFuncNames[fn]
+			end
+			return clonedC
 		end
 		local factory = getCloneFactory()
 		local fnEnv = ctx.rawGetfenv(fn)
@@ -856,6 +860,9 @@ function executor.install(ctx: ExecutorContext)
 		end,
 		getconnections = function(sig: any): { any }
 			env.charge(15)
+			if env.typeof_fn(sig) ~= "RBXScriptSignal" then
+				error(`invalid argument #1 to 'getconnections' (RBXScriptSignal expected, got {env.typeof_fn(sig)})`, 0)
+			end
 			return env.getSignalConnections(sig)
 		end,
 		firesignal = function(sig: any, ...: any)
@@ -920,6 +927,7 @@ function executor.install(ctx: ExecutorContext)
 			return w
 		end,
 		clonefunction = clonefunctionFn,
+		cloneclosure = clonefunctionFn,
 		hookfunction = hookfunctionFn,
 		hookfunc = hookfunctionFn,
 		replaceclosure = hookfunctionFn,
@@ -1335,7 +1343,31 @@ function executor.install(ctx: ExecutorContext)
 			env.charge(5)
 			return fpsCap
 		end,
+		getfps = function(): number
+			env.charge(5)
+			return fpsCap
+		end,
+		getobjects = function(query: any): { any }
+			env.charge(20)
+			env.ev("call", `getobjects({env.fmtval(query)})`)
+			if type(query) == "string" then
+				local matches: { any } = {}
+				for _, inst in env.getAllInstances() do
+					if env.getInstanceClass(inst) == query then
+						table.insert(matches, inst)
+					end
+				end
+				if #matches > 0 then
+					return matches
+				end
+				return { env.newInstanceInternal("Folder") }
+			elseif env.isInstance(query) then
+				return query:GetDescendants()
+			end
+			return {}
+		end,
 		crypt = cryptLib,
+		base64 = cryptLib.base64,
 		hash = cryptLib.hash,
 		sha256 = function(data: string): string
 			env.charge(40)
@@ -1384,12 +1416,18 @@ function executor.install(ctx: ExecutorContext)
 			end
 		end,
 		cache = cacheLib,
+		cache_replace = cacheLib.replace,
 		WebSocket = WebSocketLib,
 		isrbxactive = function(): boolean return true end,
 		iswindowactive = function(): boolean return true end,
 		messagebox = function(text: string, caption: string?, flags: number?): number
 			env.charge(15)
 			env.ev("call", `messagebox({escapeStr(tostring(text))}, {escapeStr(tostring(caption or ""))}, {tostring(tonumber(flags) or 0)})`)
+			return 1
+		end,
+		messageboxex = function(text: string, caption: string?, flags: number?): number
+			env.charge(15)
+			env.ev("call", `messageboxex({escapeStr(tostring(text))}, {escapeStr(tostring(caption or ""))}, {tostring(tonumber(flags) or 0)})`)
 			return 1
 		end,
 		rconsoleprint = function(msg: string)
@@ -1641,6 +1679,11 @@ function executor.install(ctx: ExecutorContext)
 		env.charge(50)
 		env.ev("httppost", `game:HttpPostAsync({escapeStr(tostring(url))}, {env.fmtval(data)})`)
 		return ""
+	end)
+	env.setGameMethod("GetObjects", function(_self: any, url: string): { any }
+		env.charge(50)
+		env.ev("call", `game:GetObjects({escapeStr(tostring(url))})`)
+		return { env.newInstanceInternal("Folder") }
 	end)
 end
 
