@@ -92,7 +92,20 @@ local function runTarget(opts: RunOptions): RunResult
 		trackUnknown = opts.trackUnknown,
 		strictMembers = opts.strictMembers,
 		hasPendingTasks = function(): boolean
-			return #deferredQueue > 0 or #delayedQueue > 0
+			for _, item in deferredQueue do
+				if not item.cancelled and not taskCancelled[item.thread] then
+					return true
+				end
+			end
+			for _, item in delayedQueue do
+				if not item.cancelled and not taskCancelled[item.thread] then
+					return true
+				end
+			end
+			return false
+		end,
+		isMainThread = function(): boolean
+			return coroutine.running() == targetThread
 		end,
 		onEvent = if opts.emitProtocol
 			then function(event: sandbox.LogEvent)

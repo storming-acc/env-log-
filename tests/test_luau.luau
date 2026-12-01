@@ -616,6 +616,42 @@ do
 			local p2d = Instance.new("Path2D")
 			p2d:SetControlPoints({ Path2DControlPoint.new(UDim2.fromOffset(0, 0)), Path2DControlPoint.new(UDim2.fromOffset(100, 0)) })
 			assert(p2d:GetLength() > 99)
+
+			-- Path2D pixel-space tangent scaling in non-square GuiBase2d parent
+			local sg = Instance.new("ScreenGui")
+			local frm = Instance.new("Frame")
+			frm.Size = UDim2.fromOffset(200, 100)
+			frm.Parent = sg
+			local scaledPath = Instance.new("Path2D")
+			scaledPath.Parent = frm
+			scaledPath:SetControlPoints({
+				Path2DControlPoint.new(UDim2.fromScale(0, 0)),
+				Path2DControlPoint.new(UDim2.fromScale(1, 1)),
+			})
+			local tang = scaledPath:GetTangentOnCurve(0.5)
+			assert(math.abs(tang.X - (2 / math.sqrt(5))) < 1e-4 and math.abs(tang.Y - (1 / math.sqrt(5))) < 1e-4)
+			sg:Destroy()
+
+			-- Coroutine signal:Wait() yields without pending tasks and resumes on Fire() or dies on task.cancel()
+			local be = Instance.new("BindableEvent")
+			local gotSignal = nil
+			local coWait = coroutine.create(function()
+				gotSignal = be.Event:Wait()
+			end)
+			assert(coroutine.resume(coWait))
+			assert(coroutine.status(coWait) == "suspended" and gotSignal == nil)
+			be:Fire("woken")
+			assert(coroutine.status(coWait) == "dead" and gotSignal == "woken")
+
+			local cancelledDone = false
+			local coCancel = coroutine.create(function()
+				game.Changed:Wait()
+				cancelledDone = true
+			end)
+			assert(coroutine.resume(coCancel))
+			assert(coroutine.status(coCancel) == "suspended" and not cancelledDone)
+			task.cancel(coCancel)
+			assert(coroutine.status(coCancel) == "dead" and not cancelledDone)
 		]],
 	})
 	check(r7.ok and r7.runtimeError == nil, `runTarget Roblox fidelity failed: {tostring(r7.runtimeError)}`)

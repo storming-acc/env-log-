@@ -16,6 +16,7 @@ export type SandboxOptions = {
 	trackUnknown: boolean?,
 	strictMembers: boolean?,
 	hasPendingTasks: (() -> boolean)?,
+	isMainThread: (() -> boolean)?,
 	onEvent: ((event: LogEvent) -> ())?,
 }
 
@@ -451,6 +452,7 @@ function sandbox.create(opts: SandboxOptions?)
 	local trackUnknown = if cfg.trackUnknown ~= nil then cfg.trackUnknown else true
 	local strictMembers = cfg.strictMembers == true
 	local hasPendingTasks = cfg.hasPendingTasks
+	local isMainThreadFn = cfg.isMainThread
 
 	local ops = 0
 	local instancesCreated = 0
@@ -995,6 +997,15 @@ function sandbox.create(opts: SandboxOptions?)
 					charge(15)
 					if sd.onWaitFn then
 						return sd.onWaitFn()
+					end
+					if isMainThreadFn and not isMainThreadFn() and coroutine.isyieldable() then
+						local co = coroutine.running()
+						connectImpl(function(...: any)
+							if coroutine.status(co) == "suspended" then
+								coroutine.resume(co, ...)
+							end
+						end, true)
+						return coroutine.yield()
 					end
 					local fired = false
 					local packed: { [number]: any, n: number } = { n = 0 }
@@ -2050,7 +2061,7 @@ function sandbox.create(opts: SandboxOptions?)
 		return keys[n].Value
 	end
 
-	local function evalPath2DSeg(cp0: any, cp1: any, u: number): (number, number, number, number, number, number, number, number)
+	local function evalPath2DSeg(cp0: any, cp1: any, u: number, scaleX: number?, scaleY: number?): (number, number, number, number, number, number, number, number)
 		local p0, p1 = cp0.Position, cp1.Position
 		local rt, lt = cp0.RightTangent, cp1.LeftTangent
 		local x0s, x0o = p0.X.Scale, p0.X.Offset
@@ -2071,11 +2082,13 @@ function sandbox.create(opts: SandboxOptions?)
 		local ys = b0 * y0s + b1 * y1s + b2 * y2s + b3 * y3s
 		local yo = b0 * y0o + b1 * y1o + b2 * y2o + b3 * y3o
 
+		local sx = scaleX or 1
+		local sy = scaleY or 1
 		local dxs = 3 * v2 * (x1s - x0s) + 6 * v * u * (x2s - x1s) + 3 * u2 * (x3s - x2s)
 		local dxo = 3 * v2 * (x1o - x0o) + 6 * v * u * (x2o - x1o) + 3 * u2 * (x3o - x2o)
 		local dys = 3 * v2 * (y1s - y0s) + 6 * v * u * (y2s - y1s) + 3 * u2 * (y3s - y2s)
 		local dyo = 3 * v2 * (y1o - y0o) + 6 * v * u * (y2o - y1o) + 3 * u2 * (y3o - y2o)
-		return xs, xo, ys, yo, dxs + dxo, dys + dyo, x0o + x0s, y0o + y0s
+		return xs, xo, ys, yo, dxs * sx + dxo, dys * sy + dyo, x0o + x0s * sx, y0o + y0s * sy
 	end
 
 	local function evalTweenEaseIn(t: number, st: string): number
@@ -2352,13 +2365,15 @@ function sandbox.create(opts: SandboxOptions?)
 		return out
 	end
 
+	local PATH2D_STEPS_PER_SEG = 64
+
 	local function path2dSampleTable(cps: { any }, closed: boolean, scaleX: number, scaleY: number): ({ number }, number, number)
 		local n = #cps
 		local segCount = if n < 2 then 0 elseif closed then n else (n - 1)
 		if segCount == 0 then
 			return { 0 }, 0, 0
 		end
-		local stepsPerSeg = 16
+		local stepsPerSeg = PATH2D_STEPS_PER_SEG
 		local cumLen = { 0 }
 		local total = 0
 		for seg = 1, segCount do
@@ -2948,7 +2963,8 @@ function sandbox.create(opts: SandboxOptions?)
 				if clamped >= 1 then seg = segCount; u = 1 end
 				local cp0 = cps[seg]
 				local cp1 = cps[if seg < n then seg + 1 else 1]
-				local _, _, _, _, dx, dy = evalPath2DSeg(cp0, cp1, u)
+				local sx, sy = path2dParentScale(self)
+				local _, _, _, _, dx, dy = evalPath2DSeg(cp0, cp1, u, sx, sy)
 				local mag = math.sqrt(dx * dx + dy * dy)
 				if mag <= 1e-9 then return M.Vector2.zero end
 				return M.Vector2.new(dx / mag, dy / mag)
@@ -2965,7 +2981,7 @@ function sandbox.create(opts: SandboxOptions?)
 				local cumLen, total, segCount = path2dSampleTable(cps, closed, sx, sy)
 				local clamped = math.clamp(tonumber(t) or 0, 0, 1)
 				local target = clamped * total
-				local stepsPerSeg = 16
+				local stepsPerSeg = PATH2D_STEPS_PER_SEG
 				local paramT = clamped
 				if total > 0 then
 					for idx = 1, #cumLen - 1 do
@@ -2997,7 +3013,7 @@ function sandbox.create(opts: SandboxOptions?)
 				local cumLen, total, segCount = path2dSampleTable(cps, closed, sx, sy)
 				local clamped = math.clamp(tonumber(t) or 0, 0, 1)
 				local target = clamped * total
-				local stepsPerSeg = 16
+				local stepsPerSeg = PATH2D_STEPS_PER_SEG
 				local paramT = clamped
 				if total > 0 then
 					for idx = 1, #cumLen - 1 do
@@ -3015,7 +3031,7 @@ function sandbox.create(opts: SandboxOptions?)
 				if paramT >= 1 then seg = segCount; u = 1 end
 				local cp0 = cps[seg]
 				local cp1 = cps[if seg < n then seg + 1 else 1]
-				local _, _, _, _, dx, dy = evalPath2DSeg(cp0, cp1, u)
+				local _, _, _, _, dx, dy = evalPath2DSeg(cp0, cp1, u, sx, sy)
 				local mag = math.sqrt(dx * dx + dy * dy)
 				if mag <= 1e-9 then return M.Vector2.zero end
 				return M.Vector2.new(dx / mag, dy / mag)
