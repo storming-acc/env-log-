@@ -875,11 +875,16 @@ class EnvlogRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _infer_public_base(self) -> str:
+        xf_host = self.headers.get("X-Forwarded-Host")
+        raw_host = self.headers.get("Host")
+        host = xf_host or raw_host
+        if host and not (self.server.public_url and host.startswith(("127.0.0.1", "localhost", "0.0.0.0"))):
+            proto = self.headers.get("X-Forwarded-Proto") or ("https" if xf_host or "." in host.split(":", 1)[0] and not host.startswith(("127.", "10.", "192.168.")) else "http")
+            return f"{proto}://{host}".rstrip("/")
         if self.server.public_url:
             return self.server.public_url.rstrip("/")
-        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host")
-        proto = self.headers.get("X-Forwarded-Proto") or ("https" if host and host.endswith(".e2b.app") else "http")
         if host:
+            proto = self.headers.get("X-Forwarded-Proto") or "http"
             return f"{proto}://{host}".rstrip("/")
         return f"http://127.0.0.1:{self.server.server_address[1]}"
 
