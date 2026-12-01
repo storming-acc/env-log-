@@ -114,6 +114,29 @@ local function runTarget(opts: RunOptions): RunResult
 		return (os.clock() - startClock) + simTime
 	end
 
+	local inFrameStep = false
+
+	local function advanceFrameSteps(adv: number, startSim: number)
+		if adv <= 0 or inFrameStep then
+			return
+		end
+		inFrameStep = true
+		local numSteps = math.clamp(math.floor(adv * 60), 1, 120)
+		local stepDt = adv / numSteps
+		local baseClock = os.clock() - startClock
+		local okStep, stepErr = true, nil :: any
+		for s = 1, numSteps do
+			okStep, stepErr = pcall(env.stepFrame, stepDt, baseClock + startSim + s * stepDt)
+			if not okStep then
+				break
+			end
+		end
+		inFrameStep = false
+		if not okStep then
+			error(tostring(stepErr), 0)
+		end
+	end
+
 	local function drainTasks(upToTime: number?, maxCycles: number)
 		local cycles = 0
 		while cycles < maxCycles and totalTaskSteps < 10000 do
@@ -141,9 +164,13 @@ local function runTarget(opts: RunOptions): RunResult
 					if item and not item.cancelled and not taskCancelled[item.thread] then
 						didWork = true
 						totalTaskSteps += 1
+						local adv = 0
+						local prevSim = simTime
 						if item.fireAt and item.fireAt > simTime then
+							adv = item.fireAt - simTime
 							simTime = item.fireAt
 						end
+						advanceFrameSteps(adv, prevSim)
 						env.charge(50)
 						local ok: boolean
 						local err: any
@@ -165,8 +192,6 @@ local function runTarget(opts: RunOptions): RunResult
 			end
 		end
 	end
-
-	local inFrameStep = false
 
 	local function waitFn(t: number?): (number, number)
 		env.charge(200)
@@ -191,16 +216,13 @@ local function runTarget(opts: RunOptions): RunResult
 		end
 		local targetTime = simTime + step
 		drainTasks(targetTime, 256)
-		if simTime < targetTime then
+		local rem = targetTime - simTime
+		if rem > 0 then
+			local prevSim = simTime
 			simTime = targetTime
-		end
-		if not inFrameStep then
-			inFrameStep = true
-			local okStep, stepErr = pcall(env.stepFrame, step, currentTime())
-			inFrameStep = false
-			if not okStep then
-				error(tostring(stepErr), 0)
-			end
+			advanceFrameSteps(rem, prevSim)
+		elseif not inFrameStep then
+			advanceFrameSteps(0.016, simTime)
 		end
 		return dt, currentTime()
 	end
@@ -214,9 +236,20 @@ local function runTarget(opts: RunOptions): RunResult
 		clock = function(): number
 			return os.clock() + simTime
 		end,
-		date = os.date,
+		date = function(fmt: string?, ts: number?): any
+			local vTs = if ts ~= nil then ts else math.floor(baseEpoch + (os.clock() - startClock) + simTime)
+			if fmt == nil then
+				return os.date(nil, vTs)
+			end
+			return os.date(fmt, vTs)
+		end,
 		difftime = os.difftime,
-		time = os.time,
+		time = function(tbl: any?): number
+			if tbl ~= nil then
+				return os.time(tbl)
+			end
+			return math.floor(baseEpoch + (os.clock() - startClock) + simTime)
+		end,
 	})
 
 	local hostSources: { [string]: boolean } = {}
@@ -327,7 +360,7 @@ local function runTarget(opts: RunOptions): RunResult
 			else
 				nf, ns = rawDebugInfo(raw + 1, "fs")
 			end
-			if s == "[C]" and f == error and nf and not isBottomHarness(nf, ns) and isHostFunc(nf, ns) then
+			if s == "[C]" and nf and not isBottomHarness(nf, ns) and isHostFunc(nf, ns) then
 				raw += 1
 				continue
 			end
@@ -343,12 +376,21 @@ local function runTarget(opts: RunOptions): RunResult
 		end
 	end
 
+	local function checkRawDebugInfo(...: any)
+		local okChk, errChk = pcall(rawDebugInfo, ...)
+		if not okChk then
+			local msg = tostring(errChk)
+			local stripped = string.match(msg, "^.-:%d+: (.+)$")
+			error(stripped or msg, 0)
+		end
+	end
+
 	local safeInfo: (...any) -> ...any
 	safeInfo = function(arg1: any, arg2: any, arg3: any): ...any
 		if type(arg1) == "function" then
 			local fn = arg1
 			local opts = arg2
-			local _ = rawDebugInfo(fn, opts)
+			checkRawDebugInfo(fn, opts)
 			if isHostFunc(fn, nil) then
 				return maskedInfo(fn, opts, env.cFuncNames[fn] or "")
 			end
@@ -358,9 +400,10 @@ local function runTarget(opts: RunOptions): RunResult
 			local lvl = arg2
 			local opts = arg3
 			if type(lvl) ~= "number" or lvl < 0 or type(opts) ~= "string" then
+				checkRawDebugInfo(co, lvl, opts)
 				return rawDebugInfo(co, lvl, opts)
 			end
-			local _ = rawDebugInfo(0, opts)
+			checkRawDebugInfo(0, opts)
 			local isSelf = co == coroutine.running()
 			if isSelf and lvl == 0 then
 				return maskedInfo(safeInfo, opts, "info")
@@ -371,16 +414,17 @@ local function runTarget(opts: RunOptions): RunResult
 				return
 			end
 			if isHostFunc(f, s) then
-				return maskedInfo(f, opts, "")
+				return maskedInfo(f, opts, env.cFuncNames[f] or "")
 			end
 			return rawDebugInfo(co, if isSelf then rawLvl - 1 else rawLvl, opts)
 		else
 			local lvl = arg1
 			local opts = arg2
 			if type(lvl) ~= "number" or lvl < 0 or type(opts) ~= "string" then
+				checkRawDebugInfo(lvl, opts)
 				return rawDebugInfo(lvl, opts)
 			end
-			local _ = rawDebugInfo(0, opts)
+			checkRawDebugInfo(0, opts)
 			if lvl == 0 then
 				return maskedInfo(safeInfo, opts, "info")
 			end
@@ -389,7 +433,7 @@ local function runTarget(opts: RunOptions): RunResult
 				return
 			end
 			if isHostFunc(f, s) then
-				return maskedInfo(f, opts, "")
+				return maskedInfo(f, opts, env.cFuncNames[f] or "")
 			end
 			return rawDebugInfo(rawLvl - 1, opts)
 		end
@@ -802,6 +846,8 @@ local function runTarget(opts: RunOptions): RunResult
 		end,
 		synchronize = function() end,
 		desynchronize = function() end,
+		sync = function() end,
+		desync = function() end,
 	}
 
 	local function safeIpairs(...: any): ...any
@@ -835,7 +881,12 @@ local function runTarget(opts: RunOptions): RunResult
 			error(`invalid argument #1 to 'next' (table expected, got {env.typeof_fn(t)})`, 0)
 		end
 		local sh = readonlyShadow[t]
-		return next(sh or t, k)
+		local res = table.pack(pcall(next, sh or t, k))
+		if not res[1] then
+			local msg = tostring(res[2])
+			error(string.match(msg, "^.-:%d+: (.+)$") or msg, 0)
+		end
+		return table.unpack(res, 2, res.n)
 	end
 	local function safeRawget(...: any): any
 		local n = select("#", ...)
@@ -886,6 +937,13 @@ local function runTarget(opts: RunOptions): RunResult
 		return rawset(t, k, v)
 	end
 
+	local function safeType(v: any): string
+		if env.typeof_fn(v) == "Vector3" then
+			return "vector"
+		end
+		return type(v)
+	end
+
 	-- Populate strictly whitelisted sandbox globals
 	local safeBase: { [string]: any } = {
 		assert = assert,
@@ -907,7 +965,7 @@ local function runTarget(opts: RunOptions): RunResult
 		select = select,
 		tonumber = tonumber,
 		tostring = tostring,
-		type = type,
+		type = safeType,
 		typeof = env.typeof_fn,
 		unpack = table.unpack,
 		newproxy = safeNewproxy,
@@ -929,7 +987,7 @@ local function runTarget(opts: RunOptions): RunResult
 		string = cloneFrozen(string),
 		table = cloneFrozen(table),
 		utf8 = cloneFrozen(utf8),
-		vector = cloneFrozen(vector),
+		vector = env.vector,
 		os = safeOs,
 		debug = safeDebug,
 		-- Roblox environment globals
@@ -999,6 +1057,36 @@ local function runTarget(opts: RunOptions): RunResult
 	for k, v in safeBase do
 		base[k] = v
 	end
+	env.cFuncNames[safeInfo] = "info"
+	env.cFuncNames[safeTraceback] = "traceback"
+	env.cFuncNames[safeGetfenv] = "getfenv"
+	env.cFuncNames[safeSetfenv] = "setfenv"
+	env.cFuncNames[safeGetmetatable] = "getmetatable"
+	env.cFuncNames[safeSetmetatable] = "setmetatable"
+	env.cFuncNames[safeIpairs] = "ipairs"
+	env.cFuncNames[safePairs] = "pairs"
+	env.cFuncNames[safeNext] = "next"
+	env.cFuncNames[safeRawget] = "rawget"
+	env.cFuncNames[safeRawlen] = "rawlen"
+	env.cFuncNames[safeRawset] = "rawset"
+	env.cFuncNames[safeType] = "type"
+	env.cFuncNames[env.typeof_fn] = "typeof"
+	env.cFuncNames[safeNewproxy] = "newproxy"
+	env.cFuncNames[safeLoadstring] = "loadstring"
+	env.cFuncNames[safeRequire] = "require"
+	env.cFuncNames[waitFn] = "wait"
+	env.cFuncNames[taskLib.spawn] = "spawn"
+	env.cFuncNames[taskLib.defer] = "defer"
+	env.cFuncNames[taskLib.delay] = "delay"
+	env.cFuncNames[taskLib.cancel] = "cancel"
+	env.cFuncNames[env.game.GetService] = "GetService"
+	env.cFuncNames[env.Instance.new] = "new"
+	if env.Instance.fromExisting then
+		env.cFuncNames[env.Instance.fromExisting] = "fromExisting"
+	end
+	env.cFuncNames[safeOs.clock] = "clock"
+	env.cFuncNames[safeOs.date] = "date"
+	env.cFuncNames[safeOs.time] = "time"
 	local sharedG: { [any]: any } = {}
 	base._G = sharedG
 

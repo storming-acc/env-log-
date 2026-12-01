@@ -808,6 +808,161 @@ do
 		]],
 	})
 	check(rCustomExec.ok and rCustomExec.runtimeError == nil, `custom executor name failed: {tostring(rCustomExec.runtimeError)}`)
+
+	-- Roblox parity regression coverage (PCG32 Random, JSONEncode, ValueBase/CollectionService, BindableFunction, Animation/Constraints, Stepped/physics/clock)
+	local rParity = runTarget({
+		strictMembers = true,
+		executor = false,
+		source = [[
+			-- Random PCG32 NextUnitVector
+			local u = Random.new(1):NextUnitVector()
+			assert(u.X == 0.42857980728149414 and u.Y == -0.10929630696773529 and u.Z == 0.8968688249588013)
+
+			-- HttpService:JSONEncode & JSONDecode edge semantics
+			local http = game:GetService("HttpService")
+			assert(http:JSONEncode({}) == "[]" and next(http:JSONDecode("{}")) == nil)
+			assert(http:JSONEncode({ [1] = 1, [3] = 3 }) == "[1]" and http:JSONEncode({ [2] = 5 }) == '{"2":5}')
+			assert(http:JSONEncode({ a = 1, [1] = 2 }) == "[2]" and http:JSONEncode({ ["1"] = "a", [1] = "b" }) == '["b"]')
+			assert(http:JSONEncode({ 0 / 0 }) == '[{"m":null,"t":"numeric","v":"nan"}]')
+			assert(http:JSONEncode({ math.huge }) == '[{"m":null,"t":"numeric","v":"inf"}]')
+			assert(http:JSONEncode({ -math.huge }) == '[{"m":null,"t":"numeric","v":"-inf"}]')
+			assert(http:JSONEncode({ 1.5, -0.0, 1e300 }) == "[1.5,-0,1e300]")
+			local decOk, decErr = pcall(http.JSONDecode, http, "bad_json")
+			assert(not decOk and tostring(decErr) == "Can't parse JSON")
+			local cyc = {}
+			cyc.self = cyc
+			local encOk, encErr = pcall(http.JSONEncode, http, cyc)
+			assert(not encOk and tostring(encErr) == "tables cannot be cyclic")
+
+			-- ValueBase.Changed fires only on Value
+			local iv = Instance.new("IntValue")
+			local changedVals = {}
+			iv.Changed:Connect(function(v) table.insert(changedVals, v) end)
+			iv.Value = 7
+			iv.Name = "Renamed"
+			iv.Value = 8
+			assert(#changedVals == 2 and changedVals[1] == 7 and changedVals[2] == 8)
+
+			-- CollectionService:GetTagged filters to DataModel descendants
+			local cs = game:GetService("CollectionService")
+			local taggedPart = Instance.new("Part")
+			cs:AddTag(taggedPart, "TagScope")
+			assert(cs:HasTag(taggedPart, "TagScope") and #cs:GetTagged("TagScope") == 0)
+			taggedPart.Parent = workspace
+			assert(#cs:GetTagged("TagScope") == 1 and cs:GetTagged("TagScope")[1] == taggedPart)
+			taggedPart.Parent = nil
+			assert(#cs:GetTagged("TagScope") == 0 and cs:HasTag(taggedPart, "TagScope"))
+
+			-- BindableFunction multi-argument invocation with table + Instance
+			local bf = Instance.new("BindableFunction")
+			local refFolder = Instance.new("Folder")
+			refFolder.Name = "Ref"
+			local payload = setmetatable({ [1] = "alpha", [2] = { k = 99 } }, { __tostring = function() return "x" end })
+			bf.OnInvoke = function(t, o)
+				return t, o
+			end
+			local rt, ro = bf:Invoke(payload, refFolder)
+			assert(rt[1] == "alpha" and rt[2].k == 99 and ro == refFolder)
+
+			-- Animation/constraint/emitter class properties & methods
+			local mc = Instance.new("MarkerCurve")
+			mc:InsertMarkerAtTime(0.5, "a")
+			mc:InsertMarkerAtTime(1.5, "b")
+			assert(mc.Length == 2 and #mc:Clone():GetMarkers() == 2)
+			local kf = Instance.new("Keyframe")
+			kf.Time = 2.5
+			local km = Instance.new("KeyframeMarker")
+			km.Value = "v1"
+			kf:AddMarker(km)
+			assert(#kf:Clone():GetMarkers() == 1 and kf:Clone():GetMarkers()[1].Value == "v1")
+			local ks = Instance.new("KeyframeSequence")
+			ks:AddKeyframe(kf)
+			assert(#ks:Clone():GetKeyframes() == 1)
+			local rc = Instance.new("RotationCurve")
+			assert(rc.Length == 0)
+			local rp = Instance.new("RopeConstraint")
+			rp.WinchSpeed = 13.5
+			assert(rp:Clone().WinchSpeed == 13.5)
+			local av = Instance.new("AngularVelocity")
+			av.MaxTorque = 33.5
+			assert(av:Clone().MaxTorque == 33.5)
+			local pe = Instance.new("ParticleEmitter")
+			pe.LightEmission = 0.5
+			pe:Emit(4)
+			pe:Clear()
+			local atm = Instance.new("Atmosphere")
+			atm.Density = 0.4
+			assert(atm:Clone().Density == 0.4)
+			local dd = Instance.new("DragDetector")
+			dd.MaxDragAngle = 45
+			assert(dd:Clone().MaxDragAngle == 45)
+			local sm = Instance.new("Smoke")
+			sm.Opacity = 0.6
+			assert(sm:Clone().Opacity == 0.6)
+			local bg = Instance.new("BodyGyro")
+			bg.P = 3500
+			assert(bg:Clone().P == 3500)
+			local sf = Instance.new("ScrollingFrame")
+			sf.ScrollBarImageTransparency = 0.5
+			assert(sf:Clone().ScrollBarImageTransparency == 0.5)
+			local il = Instance.new("ImageLabel")
+			il.SliceScale = 2
+			assert(il:Clone().SliceScale == 2)
+			local ac = Instance.new("AnimationConstraint")
+			ac.AngularStrength = 0.5
+			assert(ac:Clone().AngularStrength == 0.5)
+			local rules = Instance.new("AvatarAbilityRules")
+			rules.EnableCrouching = false
+			assert(rules:Clone().EnableCrouching == false)
+
+			-- DataType validation & clamping + virtual time stepping
+			assert(not pcall(NumberRange.new, 10, 2))
+			assert(NumberRange.new(1 + 2^-24, 2).Min == 1)
+			assert(not pcall(NumberSequence.new, { NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.8, 2) }))
+			local pp = PhysicalProperties.new(-5, -2, -1, -10, -10)
+			assert(math.abs(pp.Density - 0.0001) < 1e-6 and pp.Friction == 0 and pp.Elasticity == 0)
+			local rcpList = { refFolder }
+			local rcp = RaycastParams.new()
+			rcp.FilterDescendantsInstances = rcpList
+			table.insert(rcpList, taggedPart)
+			assert(#rcp.FilterDescendantsInstances == 1)
+
+			-- Stepped / GetServerTimeNow / os.time / AssemblyLinearVelocity across coroutine task.wait
+			local done = false
+			coroutine.wrap(function()
+				local RunService = game:GetService("RunService")
+				local steps = 0
+				local lastT = nil
+				local movedT = false
+				local c = RunService.Stepped:Connect(function(t)
+					steps += 1
+					if lastT ~= nil and t ~= lastT then movedT = true end
+					lastT = t
+				end)
+				local p = Instance.new("Part")
+				p.Anchored = false
+				p.CanCollide = false
+				p.Position = Vector3.new(0, 14000, 0)
+				p.Parent = workspace
+				p.AssemblyLinearVelocity = Vector3.new(60, 0, 0)
+				local a = p.Position
+				local t0 = os.time()
+				local s0 = workspace:GetServerTimeNow()
+				task.wait(1.1)
+				c:Disconnect()
+				assert(steps > 1 and movedT)
+				assert(p.Position.X > a.X + 0.5)
+				assert(os.time() > t0)
+				assert(workspace:GetServerTimeNow() - s0 > 0.5)
+				p:Destroy()
+				done = true
+			end)()
+			task.wait(1.2)
+			assert(done)
+			print("parity_ok")
+		]],
+	})
+	check(rParity.ok and rParity.rawPrints[1] == "parity_ok", `Roblox parity failed: {tostring(rParity.runtimeError)}`)
 end
 
 print(`ALL LUAU TESTS PASSED ({passed} checks)`)
