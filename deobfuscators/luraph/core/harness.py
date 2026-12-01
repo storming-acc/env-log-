@@ -4,17 +4,19 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
-import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BIN = os.path.join(HERE, "..", "bin") if os.path.exists(os.path.join(HERE, "..", "bin")) else os.path.join(HERE, "bin")
+ENVLOG_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+REPO_BIN = os.path.join(ENVLOG_ROOT, "bin")
+REPO_LOCAL_BIN = os.path.join(REPO_BIN, "local")
+LOCAL_BIN = os.path.join(HERE, "..", "bin")
+BIN = LOCAL_BIN if os.path.exists(LOCAL_BIN) else REPO_BIN
 RUNTIME_DIR = os.path.join(HERE, "..", "runtime") if os.path.exists(os.path.join(HERE, "..", "runtime")) else HERE
-LUAU_URL = "https://github.com/luau-lang/luau/releases/latest/download/luau-windows.zip"
 
 # Protocol constants shared with the Node driver and the Luau runtime (see
 # protocol.json at the repo root and runtime/envlog.luau's PROTO table).
@@ -38,50 +40,44 @@ def _ensure_exec(p):
             pass
     return p
 
+
+def _deob_resolvers():
+    if ENVLOG_ROOT not in sys.path:
+        sys.path.append(ENVLOG_ROOT)
+    from deobfuscators import is_compatible_binary, resolve_luau_ast_binary, resolve_luau_binary
+    return is_compatible_binary, resolve_luau_binary, resolve_luau_ast_binary
+
+
 def find_luau():
     exe = "luau.exe" if os.name == "nt" else "luau"
-    for env_key in ("LUAU_EXECUTABLE", "LUAU_BIN"):
-        cand = os.environ.get(env_key)
-        if cand and os.path.exists(cand):
-            return _ensure_exec(cand)
-    local = os.path.join(BIN, exe)
-    if os.path.exists(local):
+    is_compat, resolve_luau, _ = _deob_resolvers()
+    local = os.path.join(LOCAL_BIN, exe)
+    if os.path.isfile(local) and is_compat(local):
         return _ensure_exec(local)
-    for d in os.environ.get("PATH", "").split(os.pathsep):
-        p = os.path.join(d, exe)
-        if os.path.exists(p):
-            return _ensure_exec(p)
-    if os.path.exists(os.path.join("/tmp/build/luau-0.748", exe)):
-        return _ensure_exec(os.path.join("/tmp/build/luau-0.748", exe))
-    if os.name != "nt":
-        sys.exit("luau not found: set LUAU_EXECUTABLE or put luau on PATH")
-    print("[*] downloading Luau runtime...", file=sys.stderr)
-    print("[!] stock Luau lacks the Vector3 members (v:Dot, v.Magnitude, ...): build the patched "
-          "runtime with `python build_luau.py`", file=sys.stderr)
-    os.makedirs(BIN, exist_ok=True)
-    zpath = os.path.join(BIN, "luau.zip")
-    urllib.request.urlretrieve(LUAU_URL, zpath)
-    with zipfile.ZipFile(zpath) as z:
-        for name in ("luau.exe", "luau-ast.exe"):
-            z.extract(name, BIN)
-    os.remove(zpath)
-    return local
+    resolved = resolve_luau()
+    if resolved:
+        return _ensure_exec(resolved)
+    sys.exit(
+        "luau not found for this platform/architecture: "
+        "run 'python3 build_luau.py' or set LUAU_EXECUTABLE or put luau on PATH"
+    )
+
 
 def luau_ast():
     """Path of luau-ast (prints a file's AST as JSON; decode it as latin-1)."""
     exe = "luau-ast.exe" if os.name == "nt" else "luau-ast"
-    for env_key in ("LUAU_AST_EXECUTABLE", "LUAU_AST_BIN"):
-        cand = os.environ.get(env_key)
-        if cand and os.path.exists(cand):
-            return _ensure_exec(cand)
-    luau_env = os.environ.get("LUAU_EXECUTABLE") or os.environ.get("LUAU_BIN")
-    if luau_env:
-        sibling = os.path.join(os.path.dirname(luau_env), exe)
-        if os.path.exists(sibling):
-            return _ensure_exec(sibling)
-    return _ensure_exec(os.path.join(BIN, exe))
+    is_compat, _, resolve_ast = _deob_resolvers()
+    local = os.path.join(LOCAL_BIN, exe)
+    if os.path.isfile(local) and is_compat(local):
+        return _ensure_exec(local)
+    resolved = resolve_ast()
+    if resolved:
+        return _ensure_exec(resolved)
+    return ""
+
 
 AST_TIMEOUT = 120  # seconds; 1.7 MB scripts parse in seconds, this only guards a hung binary
+
 
 def run_luau_ast(path):
     """Run luau-ast on `path`; CompletedProcess with .returncode/.stdout/.stderr.
@@ -89,18 +85,11 @@ def run_luau_ast(path):
     or hangs (previously: ENOENT surfaced as a confusing parse error, and a
     hung parse blocked the pipeline forever)."""
     exe = luau_ast()
-    if not os.path.exists(exe):
-        for d in os.environ.get("PATH", "").split(os.pathsep):
-            cand = os.path.join(d, "luau-ast.exe" if os.name == "nt" else "luau-ast")
-            if os.path.exists(cand):
-                exe = cand
-                break
-        else:
-            cand_tmp = os.path.join("/tmp/build/luau-0.748", "luau-ast.exe" if os.name == "nt" else "luau-ast")
-            if os.path.exists(cand_tmp):
-                exe = cand_tmp
-            else:
-                raise RuntimeError("luau-ast not found: build Luau.Ast.CLI or set LUAU_AST_EXECUTABLE")
+    if not exe or not os.path.isfile(exe):
+        raise RuntimeError(
+            "luau-ast not found for this platform/architecture: "
+            "run 'python3 build_luau.py' or set LUAU_AST_EXECUTABLE"
+        )
     try:
         return subprocess.run([exe, path], capture_output=True, timeout=AST_TIMEOUT)
     except subprocess.TimeoutExpired:

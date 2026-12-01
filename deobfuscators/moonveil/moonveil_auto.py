@@ -8,21 +8,23 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 
 def _resolve_luau():
-    for cand in (
-        os.environ.get("MOONVEIL_LUAU"),
-        os.environ.get("LUAU_EXECUTABLE"),
-        os.environ.get("LUAU_BIN"),
-        "/tmp/build/luau-0.748/luau",
-    ):
-        if cand and (os.path.isfile(cand) or shutil.which(cand)):
-            return cand
-    found = shutil.which("luau")
-    if found:
-        return found
-    for cand in ("/home/container/luau", "./luau"):
-        if os.path.isfile(cand):
-            return cand
-    return "luau"
+    mv_env = os.environ.get("MOONVEIL_LUAU")
+    if mv_env:
+        if os.path.isfile(mv_env):
+            if os.name != "nt" and not os.access(mv_env, os.X_OK):
+                try:
+                    os.chmod(mv_env, 0o755)
+                except OSError:
+                    pass
+            return mv_env
+        resolved = shutil.which(mv_env)
+        if resolved:
+            return resolved
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    if repo_root not in sys.path:
+        sys.path.append(repo_root)
+    from deobfuscators import resolve_luau_binary
+    return resolve_luau_binary() or ("luau.exe" if os.name == "nt" else "luau")
 
 
 LUAU = _resolve_luau()

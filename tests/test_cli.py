@@ -12,15 +12,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from deobfuscators import is_android, resolve_luau_binary as resolve_luau
+
 ENVLOG = ROOT / "envlog.py"
 LUAU_TESTS = ROOT / "tests" / "test_luau.luau"
-
-
-def resolve_luau() -> str | None:
-    cand = os.environ.get("LUAU_EXECUTABLE")
-    if cand and (Path(cand).is_file() or shutil.which(cand)):
-        return cand
-    return shutil.which("luau")
 
 
 def run_cli(
@@ -179,7 +177,7 @@ class EnvlogCliTests(unittest.TestCase):
         res = run_cli(["-", "--timeout", "0.4", "--opt", "0"], stdin_bytes=code, luau_bin=self.luau_bin)
         self.assertEqual(res.returncode, 124)
         self.assertIn("timed out after 0.4s", res.stderr.decode("utf-8"))
-        if shutil.which("stdbuf"):
+        if shutil.which("stdbuf") and not is_android():
             stdout = res.stdout.decode("utf-8")
             self.assertIn('local part = Instance.new("Part")', stdout)
             self.assertIn('print("before_hang")', stdout)

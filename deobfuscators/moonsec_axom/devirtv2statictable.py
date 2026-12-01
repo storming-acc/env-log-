@@ -381,7 +381,7 @@ for _lib, _fns in _LIBMODS.items():
     for _fn in _fns:
         LIBCANDIDATES.append(_lib + "." + _fn)
 
-def identifylibraryfuncs(targetpath, pname, names, workdir="/tmp"):
+def identifylibraryfuncs(targetpath, pname, names, workdir=None):
     import devirtv2jstatic as js
     return js.library_matches(targetpath, names)
 

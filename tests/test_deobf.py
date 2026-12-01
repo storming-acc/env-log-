@@ -15,13 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deobf import deobfuscate, detect_obfuscator
-
-
-def resolve_luau() -> str | None:
-    cand = os.environ.get("LUAU_EXECUTABLE")
-    if cand and (Path(cand).is_file() or shutil.which(cand)):
-        return cand
-    return shutil.which("luau")
+from deobfuscators import resolve_luau_binary as resolve_luau
 
 
 class DeobfUnitTests(unittest.TestCase):

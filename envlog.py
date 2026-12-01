@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from deobf import deobfuscate, detect_obfuscator
-from deobfuscators import list_deobfuscators, normalize_tool_name
+from deobfuscators import is_android, list_deobfuscators, normalize_tool_name, resolve_luau_binary
 
 HERE = Path(__file__).resolve().parent
 
@@ -61,21 +61,16 @@ def encode_luau_str(s: str) -> str:
 
 
 def find_luau() -> str:
-    env_cand = os.environ.get("LUAU_EXECUTABLE")
-    if env_cand:
-        p = Path(env_cand)
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
-        resolved = shutil.which(env_cand)
-        if resolved:
-            return resolved
-        sys.exit(f"error: LUAU_EXECUTABLE is not executable or not found: {env_cand}")
-
-    for cand in ("luau",):
-        path = shutil.which(cand)
-        if path:
-            return path
-    sys.exit("error: no Luau interpreter found (install `luau` or set LUAU_EXECUTABLE=/path/to/luau)")
+    try:
+        resolved = resolve_luau_binary(strict_env=True)
+    except FileNotFoundError as exc:
+        sys.exit(f"error: {exc}")
+    if not resolved:
+        sys.exit(
+            "error: no compatible Luau interpreter found "
+            "(run 'python3 build_luau.py' or set LUAU_EXECUTABLE=/path/to/luau)"
+        )
+    return resolved
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -264,9 +259,10 @@ def run_envlog(args: argparse.Namespace) -> int:
         )
 
         cmd = [luau, f"-O{args.opt}", str(entry)]
-        stdbuf = shutil.which("stdbuf")
-        if stdbuf:
-            cmd = [stdbuf, "-oL", *cmd]
+        if not is_android():
+            stdbuf = shutil.which("stdbuf")
+            if stdbuf:
+                cmd = [stdbuf, "-oL", *cmd]
 
         timed_out = False
         proc = subprocess.Popen(

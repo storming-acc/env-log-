@@ -12,26 +12,7 @@ import register_lifter
 sys.stdout.reconfigure(encoding="utf-8")
 
 
-def _resolve_luau():
-    """Locate the Luau CLI: MOONVEIL_LUAU, LUAU_EXECUTABLE, LUAU_BIN, or PATH."""
-    for cand in (
-        os.environ.get("MOONVEIL_LUAU"),
-        os.environ.get("LUAU_EXECUTABLE"),
-        os.environ.get("LUAU_BIN"),
-        "/tmp/build/luau-0.748/luau",
-    ):
-        if cand and (os.path.isfile(cand) or shutil.which(cand)):
-            return cand
-    found = shutil.which("luau")
-    if found:
-        return found
-    for cand in ("/home/container/luau", "./luau"):
-        if os.path.isfile(cand):
-            return cand
-    return "luau"
-
-
-LUAU = _resolve_luau()
+LUAU = mauto._resolve_luau()
 
 
 def detect(src):

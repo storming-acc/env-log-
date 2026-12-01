@@ -302,15 +302,23 @@ def flatten(vmstate):
     else:
         raise RuntimeError(f"unsupported version: {version}")
 
-    path = os.path.join(basedir, "modules", "luaengine", "opcodes", verfolder)
+    base_path = os.path.join(basedir, "modules", "luaengine", "opcodes", "2.7.0")
+    ver_path = os.path.join(basedir, "modules", "luaengine", "opcodes", verfolder)
+    opcode_files = {}
+    for fname in os.listdir(base_path):
+        if fname.endswith(".py") and not fname.startswith("__"):
+            opcode_files[fname] = os.path.join(base_path, fname)
+    if ver_path != base_path and os.path.isdir(ver_path):
+        for fname in os.listdir(ver_path):
+            if fname.endswith(".py") and not fname.startswith("__"):
+                opcode_files[fname] = os.path.join(ver_path, fname)
+
     opcodetemplates = {}
 
-    for fname in sorted(os.listdir(path)):
-        if not fname.endswith(".py") or fname.startswith("__"):
-            continue
+    for fname in sorted(opcode_files):
         stem = fname[:-3]
         opname = filenametoopcode.get(stem.lower(), stem)
-        fpath = os.path.join(path, fname)
+        fpath = opcode_files[fname]
         modenv = {}
         with open(fpath, "r", encoding="utf-8") as f:
             exec(f.read(), modenv)

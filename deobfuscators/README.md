@@ -13,19 +13,19 @@ Static and hybrid deobfuscators integrated alongside pure-Python static VM devir
 
 | ID | Target Family | Engine | Entrypoint | Notes |
 |---|---|---|---|---|
-| `luraph` | Luraph v14.x / v15.x | Node + Python + Luau | `luraph/deob.js` | Hybrid Luau-AST + SCCP + live-VM devirtualizer & tracer (`DEOB_FAST=1`, honors `LUAU_EXECUTABLE`/`LUAU_AST_EXECUTABLE`). |
-| `moonsec` | MoonSec V3 | Python | `moonsec/moonsec_deobf.py` | Pure-Python AST VM solver, superinstruction splitter, Lua 5.1 lifter (`99/100` on `moonsec-v3.zip` corpus; C# reference under `moonsec/csharp/`). |
+| `luraph` | Luraph v14.7–v14.9 / v15 / v15.1 | Node + Python + Luau | `luraph/deob.js` | Hybrid Luau-AST + SCCP + live-VM devirtualizer & tracer (`DEOB_FAST=1`, honors `LUAU_EXECUTABLE`/`LUAU_AST_EXECUTABLE`; best-effort / behaviour trace on v15.2). |
+| `moonsec` | MoonSec V3 | Python | `moonsec/moonsec_deobf.py` | Pure-Python AST VM solver, superinstruction splitter, Lua 5.1 lifter (`99/100` on `moonsec-v3.zip` corpus). |
 | `moonsec_axom` | MoonSec V2 / V3 | Python | `moonsec_axom/deobf.py` | Pure-Python MoonSec V2 (`rundevirtv2static.py` + `luau-ast`) and V3 (`v3vmtrace.py`) static devirtualizer. |
 | `ib2` | IronBrew2 / IB2JS / AztupBrew | Python | `ib2/ib2_deobf.py` | Pure-Python base-36 LZW decoder, XOR chunk reader, mutated BST solver, superop lifter (`48/48` live IB2 builds). |
 | `ib2_axom` | IronBrew2 / AztupBrew | Python | `ib2_axom/processor.py` | Python/`luaparser` IronBrew2 V2.7.0/2.7.1 & AztupBrew V2.7.2 AST devirtualizer. |
-| `f77` | 77fuscator | Python | `f77/deobf77.py` | Pure-Python 6-layer XOR/LZ77 decoder, BST/opcode classifier, Lua 5.1 lifter (C# reference under `f77/csharp/`). |
+| `f77` | 77fuscator | Python | `f77/deobf77.py` | Pure-Python 6-layer XOR/LZ77 decoder, BST/opcode classifier, Lua 5.1 lifter. |
 | `prometheus` | Prometheus / WeAreDevs | Node.js | `prometheus/bin/pdeobf.js` | Prometheus constant pool, string encryption & VM devirtualizer. |
 | `prom_axom` | Prometheus / WeAreDevs | Node.js | `prom_axom/deobfuscator.js` | Extended Prometheus/WeAreDevs AST & constant-pool solver. |
 | `promdeobf` | Prometheus / Luau | Node.js | `promdeobf/main.js` | Offline AST + Luau constant extraction (`mods/luau_shim.js`, zero external WASM dependency). |
 | `clyde` | Clyde | Node.js | `clyde/cli.js` | Clyde static AST + bytecode devirtualizer. |
 | `hercules` | Hercules | Python | `hercules/deobfhercules.py` | Hercules payload decoder, Lua 5.4 / custom VM decompiler. |
 | `ironveil` | Ironveil | Node.js | `ironveil/index.js` | Ironveil string table / table-rotation deobfuscator & formatter. |
-| `luaobfuscator` | LuaObfuscator | Python (Node fallback) | `luaobfuscator_py/cli.py` | Pure-Python ChaoticGood/Evil/VM solver (`luaobfuscator_py/`) with Node.js fallback (`luaobfuscator/index.js`). |
+| `luaobfuscator` | LuaObfuscator | Python | `luaobfuscator_py/cli.py` | Pure-Python ChaoticGood/Evil/VM solver (`luaobfuscator_py/`). |
 | `moonveil` | MoonVeil v1.4.x / beta | Python + Luau | `moonveil/moonveil_decompile.py` | MoonVeil proto devirtualizer, beta dump harvester & string extractor (`MOONVEIL_OUT_DIR` isolated). |
 | `snowveil` | SnowVeil | Node.js | `snowveil/deobf.js` | SnowVeil VM & macro-stream static lifter. |
 | `voltfuscator` | Voltfuscator v8.x | Python | `voltfuscator/voltfuscatordeobfuscate.py` | Pure-Python Voltfuscator constant & VM decoder. |

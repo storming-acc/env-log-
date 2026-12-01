@@ -2,10 +2,18 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import astcache as _ac
-LUAU_AST = _ac.find_luau_ast()
+LUAU_AST = None
+
+
+def _get_luau_ast():
+    global LUAU_AST
+    if not LUAU_AST:
+        LUAU_AST = _ac.find_luau_ast()
+    return LUAU_AST
 
 sys.path.insert(0, HERE)
 import luasubset as LS
@@ -17,12 +25,11 @@ class DeadCodeError(Exception):
 
 
 def _parse(text_bytes, workdir=None):
-    import tempfile
     fd, path = tempfile.mkstemp(suffix=".lua", prefix="dce_")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text_bytes)
-        r = subprocess.run([LUAU_AST, path], capture_output=True, timeout=120)
+        r = subprocess.run([_get_luau_ast(), path], capture_output=True, timeout=120)
     finally:
         os.unlink(path)
     if r.returncode != 0:
@@ -356,7 +363,9 @@ class DeadCode:
         return b"".join(out), len(chosen)
 
 
-def eliminate(data, workdir="/tmp", max_rounds=50):
+def eliminate(data, workdir=None, max_rounds=50):
+    if workdir is None:
+        workdir = tempfile.gettempdir()
     cur = data
     log = []
     for _ in range(max_rounds):
@@ -385,7 +394,7 @@ def eliminate(data, workdir="/tmp", max_rounds=50):
 if __name__ == "__main__":
     src_path, out_path = sys.argv[1], sys.argv[2]
     data = open(src_path, "rb").read()
-    new, log = eliminate(data, workdir=os.path.dirname(os.path.abspath(out_path)) or "/tmp")
+    new, log = eliminate(data, workdir=os.path.dirname(os.path.abspath(out_path)) or tempfile.gettempdir())
     with open(out_path, "wb") as f:
         f.write(new)
     from collections import Counter
