@@ -14,8 +14,9 @@ default properties, signals fire real listeners, and unknown properties read as
 
 ## Requirements
 
-- Python 3.10+
-- A `luau` CLI binary on `PATH` (or set `LUAU_EXECUTABLE=/path/to/luau`).
+- Python 3.10+ (host installation)
+- Node.js (host installation; optional unless running Node-based deobfuscators such as `luraph`, `prometheus`, `prom_axom`, `promdeobf`, `clyde`, `ironveil`, `snowveil`)
+- Prebuilt `luau` / `luau.exe` and `luau-ast` / `luau-ast.exe` binaries are vendored in `bin/` (with `LUAU_EXECUTABLE` / `LUAU_AST_EXECUTABLE` supported as overrides).
 
 ## Usage
 
@@ -150,6 +151,7 @@ SUMMARY	events=5	ops=665	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 
 ## Files
 
+- `bin/` — Vendored patched Luau (`luau`, `luau.exe`) and AST (`luau-ast`, `luau-ast.exe`) binaries
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
 - `api_server.py` — Zero-dependency HTTP API and Web UI (`0.0.0.0:8000`, `--ttl 300` auto-stop, GitHub/Gist link resolution)
 - `deobf.py` — Obfuscator detector and static deobfuscation/routing orchestrator (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `77fuscator`, `PSU`, `Prometheus`, `Hercules`, `Clyde`, `Ironveil`, `SnowVeil`, `Arcway`, `Voltfuscator`, `wYnFuscate`, `Boronide`, `Centurion`, `Fulcrum`, `SynapseXen`, `WeAreDevs`, `LuaObfuscator`: auto-routes to specialized VM lifters in `deobfuscators/` and falls back to multi-pass static simplification, CFF unflattening, string/constant folding, and formatting)

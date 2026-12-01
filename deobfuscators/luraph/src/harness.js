@@ -3,12 +3,14 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync, spawn } = require('child_process');
+const { spawn } = require('child_process');
 const https = require('https');
 const http = require('http');
 
 const HERE = __dirname;
-const BIN = path.join(HERE, '..', 'bin');
+const LOCAL_BIN = path.join(HERE, '..', 'bin');
+const REPO_BIN = path.join(HERE, '..', '..', '..', 'bin');
+const BIN = fs.existsSync(LOCAL_BIN) ? LOCAL_BIN : REPO_BIN;
 
 // On Linux, run luau under a hard virtual-memory limit so a runaway trace
 // (a loop that balloons the capture tables/buffers) dies with a clean ENOMEM
@@ -24,7 +26,6 @@ function luauCmd(luau, args) {
   }
   return [luau, args];
 }
-const LUAU_URL = 'https://github.com/luau-lang/luau/releases/latest/download/luau-windows.zip';
 
 // Protocol constants shared with the Python core and the Luau runtime (see
 // protocol.json at the repo root and runtime/envlog.luau's PROTO table).
@@ -60,29 +61,16 @@ function findLuau() {
     const envVal = process.env[envKey];
     if (envVal && fs.existsSync(envVal)) { _luauExe = _ensureExec(envVal); return _luauExe; }
   }
-  const local = path.join(BIN, exe);
-  if (fs.existsSync(local)) { _luauExe = _ensureExec(local); return _luauExe; }
+  for (const dir of [LOCAL_BIN, REPO_BIN]) {
+    const local = path.join(dir, exe);
+    if (fs.existsSync(local)) { _luauExe = _ensureExec(local); return _luauExe; }
+  }
   const pathEnv = process.env.PATH || '';
   for (const d of pathEnv.split(path.delimiter)) {
     const p = path.join(d, exe);
     if (fs.existsSync(p)) { _luauExe = _ensureExec(p); return _luauExe; }
   }
-  if (fs.existsSync('/tmp/build/luau-0.748/' + exe)) {
-    _luauExe = _ensureExec('/tmp/build/luau-0.748/' + exe);
-    return _luauExe;
-  }
-  if (process.platform !== 'win32') {
-    throw new Error('luau not found: set LUAU_EXECUTABLE or put luau on PATH');
-  }
-  process.stderr.write('[*] downloading Luau runtime...\n');
-  process.stderr.write('[!] stock Luau lacks Vector3 members: build the patched runtime with build_luau.py\n');
-  fs.mkdirSync(BIN, { recursive: true });
-  const zipPath = path.join(BIN, 'luau.zip');
-  _downloadSync(LUAU_URL, zipPath);
-  _extractZip(zipPath, BIN, ['luau.exe', 'luau-ast.exe']);
-  fs.unlinkSync(zipPath);
-  _luauExe = local;
-  return local;
+  throw new Error('luau not found: check bin/luau* or set LUAU_EXECUTABLE or put luau on PATH');
 }
 
 function luauAst() {
@@ -96,35 +84,16 @@ function luauAst() {
     const sibling = path.join(path.dirname(luauEnv), exe);
     if (fs.existsSync(sibling)) return _ensureExec(sibling);
   }
-  const local = path.join(BIN, exe);
-  if (fs.existsSync(local)) return _ensureExec(local);
+  for (const dir of [LOCAL_BIN, REPO_BIN]) {
+    const local = path.join(dir, exe);
+    if (fs.existsSync(local)) return _ensureExec(local);
+  }
   const pathEnv = process.env.PATH || '';
   for (const d of pathEnv.split(path.delimiter)) {
     const p = path.join(d, exe);
     if (fs.existsSync(p)) return _ensureExec(p);
   }
-  if (fs.existsSync('/tmp/build/luau-0.748/' + exe)) {
-    return _ensureExec('/tmp/build/luau-0.748/' + exe);
-  }
-  throw new Error('luau-ast not found: build Luau.Ast.CLI or set LUAU_AST_EXECUTABLE / put luau-ast on PATH');
-}
-
-function _downloadSync(url, dest) {
-  const out = fs.openSync(dest, 'w');
-  const cmd = process.platform === 'win32'
-    ? ['powershell', '-Command', `Invoke-WebRequest -Uri '${url}' -OutFile '${dest}'`]
-    : ['curl', '-sL', url, '-o', dest];
-  execFileSync(cmd[0], cmd.slice(1), { stdio: 'inherit' });
-  fs.closeSync(out);
-}
-
-function _extractZip(zipPath, destDir, names) {
-  if (process.platform === 'win32') {
-    const cmd = `Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[System.IO.Compression.ZipFile]::OpenRead('${zipPath}'); foreach($e in $z.Entries){if(${names.map(n => `'${n}'`).join(',')}.Contains($e.Name)){[System.IO.Compression.ZipFileExtensions]::ExtractToFile($e,'${destDir}\\\\'+$e.Name,$true)}};$z.Dispose()`;
-    execFileSync('powershell', ['-Command', cmd]);
-  } else {
-    execFileSync('unzip', ['-o', zipPath, ...names, '-d', destDir]);
-  }
+  throw new Error('luau-ast not found: check bin/luau-ast* or set LUAU_AST_EXECUTABLE / put luau-ast on PATH');
 }
 
 function longString(s) {

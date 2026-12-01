@@ -2717,8 +2717,9 @@ def deobfuscate(
     luau_bin: str | None = None,
     tool: str | None = None,
 ) -> DeobfResult:
-    from deobfuscators import normalize_tool_name, run_deobfuscator, try_auto_deobfuscate
+    from deobfuscators import normalize_tool_name, resolve_luau_binary, run_deobfuscator, try_auto_deobfuscate
 
+    effective_luau = luau_bin or resolve_luau_binary()
     detection = detect_obfuscator(source)
     passes: list[str] = []
     current = source
@@ -2729,20 +2730,20 @@ def deobfuscate(
     tool_mode = normalize_tool_name(tool) if tool else "auto"
 
     if tool_mode not in ("auto", "generic"):
-        spec_res = run_deobfuscator(tool_mode, current, luau_bin=luau_bin)
+        spec_res = run_deobfuscator(tool_mode, current, luau_bin=effective_luau)
         if not spec_res.ok:
             raise RuntimeError(f"specialized deobfuscator {tool_mode!r} failed: {spec_res.error}")
         return _finish_specialized_result(spec_res, detection, passes, unwrapped, mv_strings=mv_strings)
 
-    if "MoonVeil" in detection.obfuscators and detection.is_vm_obfuscated and luau_bin:
-        mv_layers, mv_strings = extract_moonveil_vm_dump(source, luau_bin)
+    if "MoonVeil" in detection.obfuscators and detection.is_vm_obfuscated and effective_luau:
+        mv_layers, mv_strings = extract_moonveil_vm_dump(source, effective_luau)
         if mv_layers > 0:
             passes.append("moonveil_vm_dump")
             unwrapped += mv_layers
 
     for _layer in range(8):
         if tool_mode == "auto":
-            spec_res = try_auto_deobfuscate(current, luau_bin=luau_bin)
+            spec_res = try_auto_deobfuscate(current, luau_bin=effective_luau)
             if spec_res is not None and spec_res.ok and spec_res.source.strip():
                 return _finish_specialized_result(spec_res, detection, passes, unwrapped, mv_strings=mv_strings)
 

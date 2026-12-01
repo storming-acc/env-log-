@@ -6,25 +6,35 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 function resolveLuau() {
+  const exe = process.platform === 'win32' ? 'luau.exe' : 'luau';
+  const repoBin = path.resolve(__dirname, '..', '..', '..', 'bin', exe);
+  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
   const cands = [
     process.env.LUAU_EXECUTABLE,
     process.env.LUAU_BIN,
     process.env.MOONVEIL_LUAU,
-    '/tmp/build/luau-0.748/luau',
-    'luau',
+    repoBin,
+    exe,
   ].filter(Boolean);
   for (const cand of cands) {
-    if (cand.includes(path.sep)) {
-      try {
-        fs.accessSync(cand, fs.constants.X_OK);
-        return cand;
-      } catch {}
-    } else {
-      const res = spawnSync('which', [cand], { encoding: 'utf8' });
-      if (res.status === 0 && res.stdout.trim()) return res.stdout.trim();
+    let target = null;
+    if (fs.existsSync(cand)) {
+      target = cand;
+    } else if (!cand.includes('/') && !cand.includes('\\')) {
+      for (const dir of pathDirs) {
+        const p = path.join(dir, cand);
+        if (fs.existsSync(p)) { target = p; break; }
+      }
+    }
+    if (target) {
+      if (process.platform !== 'win32') {
+        try { fs.accessSync(target, fs.constants.X_OK); }
+        catch { try { fs.chmodSync(target, 0o755); } catch {} }
+      }
+      return target;
     }
   }
-  return 'luau';
+  return exe;
 }
 
 function luaQuoteArg(v) {

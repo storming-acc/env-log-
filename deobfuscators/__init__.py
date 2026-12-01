@@ -14,6 +14,8 @@ import tempfile
 from typing import Any
 
 PKG_DIR = Path(__file__).resolve().parent
+REPO_ROOT = PKG_DIR.parent
+REPO_BIN_DIR = REPO_ROOT / "bin"
 VENDOR_DIR = PKG_DIR / "_vendor"
 
 
@@ -92,7 +94,7 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
     "luaobfuscator": {
         "name": "LuaObfuscator",
         "engine": "python",
-        "description": "LuaObfuscator (ChaoticGood/Evil/VM) pure-Python solver with Node fallback",
+        "description": "LuaObfuscator (ChaoticGood/Evil/VM) pure-Python solver",
     },
     "moonveil": {
         "name": "MoonVeil",
@@ -162,17 +164,79 @@ def _find_node() -> str | None:
     return shutil.which("node")
 
 
+def _ensure_exec(path: Path) -> str:
+    if os.name != "nt" and path.is_file() and not os.access(path, os.X_OK):
+        try:
+            os.chmod(path, 0o755)
+        except OSError:
+            pass
+    return str(path)
+
+
+def _exe_name(stem: str) -> str:
+    return f"{stem}.exe" if os.name == "nt" else stem
+
+
+def resolve_luau_binary(luau_bin: str | None = None, *, strict_env: bool = False) -> str | None:
+    """Resolve Luau CLI path: explicit arg -> LUAU_EXECUTABLE/LUAU_BIN -> vendored bin/ -> PATH."""
+    if luau_bin:
+        p = Path(luau_bin)
+        if p.is_file():
+            return _ensure_exec(p)
+        resolved = shutil.which(luau_bin)
+        if resolved:
+            return resolved
+        if strict_env:
+            raise FileNotFoundError(f"Luau executable not found: {luau_bin}")
+
+    for env_key in ("LUAU_EXECUTABLE", "LUAU_BIN"):
+        env_cand = os.environ.get(env_key)
+        if not env_cand:
+            continue
+        p = Path(env_cand)
+        if p.is_file():
+            return _ensure_exec(p)
+        resolved = shutil.which(env_cand)
+        if resolved:
+            return resolved
+        if strict_env and env_key == "LUAU_EXECUTABLE":
+            raise FileNotFoundError(f"LUAU_EXECUTABLE is not executable or not found: {env_cand}")
+
+    vendored = REPO_BIN_DIR / _exe_name("luau")
+    if vendored.is_file():
+        return _ensure_exec(vendored)
+
+    return shutil.which(_exe_name("luau")) or shutil.which("luau")
+
+
+def resolve_luau_ast_binary(ast_bin: str | None = None, luau_bin: str | None = None) -> str | None:
+    """Resolve luau-ast path: explicit arg -> LUAU_AST_* env -> Luau sibling -> vendored bin/ -> PATH."""
+    ast_exe = _exe_name("luau-ast")
+    for cand in (ast_bin, os.environ.get("LUAU_AST_EXECUTABLE"), os.environ.get("LUAU_AST_BIN")):
+        if not cand:
+            continue
+        p = Path(cand)
+        if p.is_file():
+            return _ensure_exec(p)
+        resolved = shutil.which(cand)
+        if resolved:
+            return resolved
+
+    resolved_luau = resolve_luau_binary(luau_bin)
+    if resolved_luau:
+        sibling = Path(resolved_luau).parent / ast_exe
+        if sibling.is_file():
+            return _ensure_exec(sibling)
+
+    vendored = REPO_BIN_DIR / ast_exe
+    if vendored.is_file():
+        return _ensure_exec(vendored)
+
+    return shutil.which(ast_exe) or shutil.which("luau-ast")
+
+
 def _find_luau(luau_bin: str | None = None) -> str | None:
-    for cand in (
-        luau_bin,
-        os.environ.get("LUAU_EXECUTABLE"),
-        os.environ.get("LUAU_BIN"),
-        shutil.which("luau"),
-        "/tmp/build/luau-0.748/luau",
-    ):
-        if cand and (Path(cand).is_file() or shutil.which(cand)):
-            return str(cand)
-    return None
+    return resolve_luau_binary(luau_bin)
 
 
 def list_deobfuscators(*, luau_bin: str | None = None) -> list[dict[str, Any]]:
@@ -364,16 +428,16 @@ def detect_specialized_tools(source: str) -> list[str]:
 
 def _build_env(*, luau_bin: str | None = None, extra_py_paths: list[Path] | None = None) -> dict[str, str]:
     env = dict(os.environ)
-    resolved_luau = _find_luau(luau_bin)
+    resolved_luau = resolve_luau_binary(luau_bin)
     if resolved_luau:
-        luau_p = Path(resolved_luau)
+        luau_p = Path(resolved_luau).resolve()
         env.setdefault("LUAU_EXECUTABLE", str(luau_p))
         env.setdefault("LUAU_BIN", str(luau_p))
         env.setdefault("MOONVEIL_LUAU", str(luau_p))
-        ast_sibling = luau_p.parent / ("luau-ast.exe" if os.name == "nt" else "luau-ast")
-        if ast_sibling.is_file():
-            env.setdefault("LUAU_AST_EXECUTABLE", str(ast_sibling))
         env["PATH"] = f"{luau_p.parent}{os.pathsep}{env.get('PATH', '')}"
+    resolved_ast = resolve_luau_ast_binary(luau_bin=resolved_luau)
+    if resolved_ast:
+        env.setdefault("LUAU_AST_EXECUTABLE", str(Path(resolved_ast).resolve()))
     if extra_py_paths:
         cur = env.get("PYTHONPATH", "")
         joined = os.pathsep.join(str(p) for p in extra_py_paths)
@@ -563,22 +627,12 @@ def run_deobfuscator(
                 return SpecializedResult(tool=tid, ok=bool(text.strip()), source=text)
 
             if tid == "luaobfuscator":
-                # Prefer pure-Python ChaoticGood/Evil/VM lifter; fall back to Node tool
                 py_cmd = [sys.executable, str(PKG_DIR / "luaobfuscator_py" / "cli.py"), str(inp), str(outp)]
                 rc, stdout_s, stderr_s = _run_proc(py_cmd, cwd=PKG_DIR / "luaobfuscator_py", env=env, timeout=timeout)
                 if rc in (0, 3) and outp.is_file() and outp.read_text(encoding="utf-8", errors="replace").strip():
                     text = outp.read_text(encoding="utf-8", errors="replace")
                     return SpecializedResult(tool=tid, ok=True, source=text)
-                node_bin = _find_node()
-                if node_bin:
-                    node_out = tmp / "node_out.lua"
-                    ncmd = [node_bin, str(PKG_DIR / "luaobfuscator" / "index.js"), str(inp), "--out", str(node_out)]
-                    nrc, nout, nerr = _run_proc(ncmd, cwd=PKG_DIR / "luaobfuscator", env=env, timeout=timeout)
-                    if nrc == 0 and node_out.is_file() and node_out.read_text(encoding="utf-8", errors="replace").strip():
-                        return SpecializedResult(tool=tid, ok=True, source=node_out.read_text(encoding="utf-8", errors="replace"))
-                    msg = (nerr or nout or stderr_s or stdout_s).strip()[:400] or f"exit code {nrc}"
-                else:
-                    msg = (stderr_s or stdout_s).strip()[:400] or f"exit code {rc}"
+                msg = (stderr_s or stdout_s).strip()[:400] or f"exit code {rc}"
                 return SpecializedResult(tool=tid, ok=False, error=msg)
 
             if tid == "ib2_axom":
@@ -714,12 +768,15 @@ def try_auto_deobfuscate(
 
 
 __all__ = [
+    "REPO_BIN_DIR",
     "SpecializedResult",
     "TOOL_ALIASES",
     "TOOL_REGISTRY",
     "detect_specialized_tools",
     "list_deobfuscators",
     "normalize_tool_name",
+    "resolve_luau_ast_binary",
+    "resolve_luau_binary",
     "run_deobfuscator",
     "try_auto_deobfuscate",
 ]

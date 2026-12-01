@@ -12,15 +12,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from deobfuscators import resolve_luau_binary as resolve_luau
+
 ENVLOG = ROOT / "envlog.py"
 LUAU_TESTS = ROOT / "tests" / "test_luau.luau"
-
-
-def resolve_luau() -> str | None:
-    cand = os.environ.get("LUAU_EXECUTABLE")
-    if cand and (Path(cand).is_file() or shutil.which(cand)):
-        return cand
-    return shutil.which("luau")
 
 
 def run_cli(

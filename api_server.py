@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from deobfuscators import list_deobfuscators
+from deobfuscators import list_deobfuscators, resolve_luau_binary as _resolve_luau_binary
 
 HERE = Path(__file__).resolve().parent
 MAX_INPUT_BYTES = 2 * 1024 * 1024  # 2 MiB cap for scripts and fetched links
@@ -61,21 +61,10 @@ _GIST_RAW_RE = re.compile(
 
 
 def resolve_luau_binary() -> str:
-    env_cand = os.environ.get("LUAU_EXECUTABLE")
-    if env_cand:
-        p = Path(env_cand)
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
-        resolved = shutil.which(env_cand)
-        if resolved:
-            return resolved
-    found = shutil.which("luau")
-    if found:
-        return found
-    fallback = Path("/tmp/build/luau-0.748/luau")
-    if fallback.is_file() and os.access(fallback, os.X_OK):
-        return str(fallback)
-    raise RuntimeError("No Luau interpreter found (set LUAU_EXECUTABLE or install `luau` on PATH)")
+    resolved = _resolve_luau_binary()
+    if resolved:
+        return resolved
+    raise RuntimeError("No Luau interpreter found (check bin/luau* or set LUAU_EXECUTABLE)")
 
 
 def _is_disallowed_ip(ip_str: str) -> bool:

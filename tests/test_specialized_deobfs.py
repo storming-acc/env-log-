@@ -22,18 +22,12 @@ from deobfuscators import (
     detect_specialized_tools,
     list_deobfuscators,
     normalize_tool_name,
+    resolve_luau_binary as resolve_luau,
     run_deobfuscator,
 )
 from deobfuscators.f77.deobf77 import deobfuscate_77, detect_77
 from deobfuscators.ib2.ib2_deobf import deobfuscate_ib2, detect_ib2, strip_ib2_const_encryption
 from deobfuscators.moonsec.moonsec_deobf import deobfuscate_moonsec, detect_moonsec
-
-
-def resolve_luau() -> str | None:
-    cand = os.environ.get("LUAU_EXECUTABLE")
-    if cand and (Path(cand).is_file() or shutil.which(cand)):
-        return cand
-    return shutil.which("luau")
 
 
 class SpecializedDeobfTests(unittest.TestCase):
