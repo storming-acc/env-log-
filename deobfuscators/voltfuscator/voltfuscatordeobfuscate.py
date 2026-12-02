@@ -10,7 +10,7 @@ from pathlib import Path as path2
 if __name__ == '__main__':
     sys.modules.setdefault('voltfuscatordeobfuscate', sys.modules[__name__])
 version = '0.5.0'
-outputheader = '--[[\n\ndeobfuscated by Axomic voltfuscator deobfuscator\n\nour yt channel : https://youtube.com/@axos0022\n\nour discord servers:\n\nhttps://discord.gg/Sps39CydcZ\n\nhttps://discord.gg/hX4sbTbXyM\n\n]]\n\n'
+outputheader = ''
 maxinput = 32 * 1024 * 1024
 id2 = '[A-Za-z_][A-Za-z_0-9]*'
 idre = re.compile(id2)
@@ -524,9 +524,7 @@ def main(argv=None):
         source = recoverscript(args.input, args.salt)
         if not isinstance(source, str) or not source.strip():
             raise recoveryincomplete('No recovered original script; no output file was written.')
-        while source.startswith(outputheader):
-            source = source[len(outputheader):]
-        source = outputheader + source
+
         from luaast import parser2
         parser2(source).parse()
         mode = 'w' if args.force else 'x'

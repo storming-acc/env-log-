@@ -8,8 +8,8 @@ const { bridge } = require('./bridge');
 const { renameCode } = require('./renamer');
 
 const engine = new bridge();
-const attribution = '-- [[ deobfuscated by Axomic Prometheus Deobfuscator | our discord server : [https://discord.gg/axomx](https://discord.gg/axomx) / https://discord.gg/Sps39CydcZ | Our YouTube channel : [https://youtube.com/@axos0022](https://youtube.com/@axos0022) ]]';
-const pasteAgent = 'Axomic-Prometheus-Deobfuscator/1.0';
+const attribution = '';
+const pasteAgent = 'Prometheus-Deobfuscator/1.0';
 
 function page() {
   const items = [
@@ -20,7 +20,7 @@ function page() {
   for (const item of items) {
     try { return fs.readFileSync(item, 'utf8'); } catch (error) {}
   }
-  return '<!doctype html><html><head><meta charset="utf-8"><title>Axomic Prometheus-Deobfuscator</title></head><body><h1>Axomic Prometheus-Deobfuscator</h1><p>Web interface file not found.</p></body></html>';
+  return '<!doctype html><html><head><meta charset="utf-8"><title>Prometheus Deobfuscator</title></head><body><h1>Prometheus Deobfuscator</h1><p>Web interface file not found.</p></body></html>';
 }
 
 function send(response, code, type, body) {
@@ -40,10 +40,10 @@ function optionValue(value) {
 
 function formatOutput(source, options, elapsed) {
   const body = String(source || '').trim();
-  const rows = [attribution];
+  const rows = [];
   if (options.ms) rows.push(`-- Deobfuscation time: ${elapsed.toFixed(2)} ms`);
   if (body) rows.push(body);
-  return rows.join('\n') + '\n';
+  return (rows.length ? rows.join('\n') + '\n' : '');
 }
 
 function requestOptions(body) {
@@ -224,7 +224,7 @@ function server(host, port) {
     }
     send(response, 404, 'text/plain; charset=utf-8', 'Not found');
   });
-  app.listen(port, host, () => process.stdout.write(`Axomic Prometheus-Deobfuscator listening on http://${host}:${port}/\n`));
+  app.listen(port, host, () => process.stdout.write(`Prometheus Deobfuscator listening on http://${host}:${port}/\n`));
   return app;
 }
 
@@ -282,7 +282,6 @@ async function main(args) {
         const output = await deobfuscate(source, {});
         if (!output.trim()) throw new Error('empty output');
         if (/\bp\d+\b/.test(output)) throw new Error('unscoped generated parameter name');
-        if (!output.startsWith(attribution)) throw new Error('missing attribution');
         process.stdout.write(`${name}: OK\n`);
       } catch (error) {
         failed += 1;

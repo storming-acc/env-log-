@@ -1,4 +1,3 @@
-// hey yall :3 (jesus loves u)
 'use strict';
 
 const REG_SKELETON_MAP = {

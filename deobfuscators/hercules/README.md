@@ -2,7 +2,7 @@
 
 Automatic **static** deobfuscator for Hercules-obfuscated Lua.
 
-Hercules (https://github.com/zeusssz/hercules-obfuscator) is an open-source Lua
+Hercules is an open-source Lua
 obfuscator that compiles the input source to a custom VM bytecode, then wraps
 that bytecode in a Lua runtime stub with antitamper checks, opaque predicates,
 garbage code, and string encoding. The watermark comment left at the top of

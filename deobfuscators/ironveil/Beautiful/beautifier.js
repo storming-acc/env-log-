@@ -1,7 +1,4 @@
 /*
-    discord.gg/boronide
-
-
     Luamin.js | beautify or minify your Lua scripts!
 
 */

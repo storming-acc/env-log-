@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pure-Python MoonSec V3 static deobfuscator.
 
-Supports both Federal#9999 MoonSec V3 scripts (obfuscated helper table,
+Supports standard MoonSec V3 scripts (obfuscated helper table,
 anti-tamper wrapper, state-machine flattening, BST dispatch, superinstructions,
 and XOR/shift encrypted strings) and MoonSec V3 JS reconstruction variants.
 Produces readable Lua source via luac_lift, disassembly, and Lua 5.1 .luac.

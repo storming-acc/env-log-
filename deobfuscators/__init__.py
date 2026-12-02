@@ -45,7 +45,7 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
         "description": "Pure-Python MoonSec V3 static VM devirtualizer -> Lua 5.1 IR/source",
     },
     "moonsec_axom": {
-        "name": "MoonSec V2/V3 (Axomic)",
+        "name": "MoonSec V2/V3 (AST)",
         "engine": "python",
         "description": "Python/luaparser MoonSec V3 (and V2 table/exec) static devirtualizer",
     },
@@ -55,7 +55,7 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
         "description": "Pure-Python IronBrew2 / IB2JS / AztupBrew VM + superop lifter",
     },
     "ib2_axom": {
-        "name": "IronBrew2 / AztupBrew (Axomic)",
+        "name": "IronBrew2 / AztupBrew (AST)",
         "engine": "python",
         "description": "Python/luaparser IronBrew2 V2.7.0/2.7.1 & AztupBrew V2.7.2 devirtualizer",
     },
@@ -70,7 +70,7 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
         "description": "Prometheus VM, constant-pool & string-encryption solver (Node.js)",
     },
     "prom_axom": {
-        "name": "Prometheus (Axomic)",
+        "name": "Prometheus (Extended AST)",
         "engine": "node",
         "description": "Extended Prometheus / WeAreDevs AST & constant-pool solver (Node.js)",
     },
@@ -101,8 +101,8 @@ TOOL_REGISTRY: dict[str, dict[str, str]] = {
     },
     "moonveil": {
         "name": "MoonVeil",
-        "engine": "python+luau",
-        "description": "MoonVeil v1.4.x / beta devirtualizer & string recovery (requires Luau CLI)",
+        "engine": "python",
+        "description": "MoonVeil v1.0.5–v2.0.26 pure-Python VM/CFF devirtualizer & string recovery (with Luau fallback)",
     },
     "snowveil": {
         "name": "SnowVeil",
@@ -815,9 +815,36 @@ def run_deobfuscator(
                 return SpecializedResult(tool=tid, ok=False, error=msg)
 
             if tid == "moonveil":
+                import time as _time
+                t_start = _time.monotonic()
+                mv_dir = PKG_DIR / "moonveil"
+                mv_out = tmp / "moonveil_out.lua"
+                mv_timeout = max(8, int(timeout * 0.65))
+                mv_cmd = [
+                    sys.executable,
+                    "-m",
+                    "moonveil",
+                    str(inp),
+                    "-o",
+                    str(mv_out),
+                    "--timeout",
+                    str(mv_timeout),
+                ]
+                mv_timed_out = False
+                rc, stdout_s, stderr_s = -1, "", ""
+                try:
+                    rc, stdout_s, stderr_s = _run_proc(mv_cmd, cwd=mv_dir, env=env, timeout=max(10.0, timeout * 0.72))
+                except subprocess.TimeoutExpired:
+                    mv_timed_out = True
+                if mv_out.is_file():
+                    text = mv_out.read_text(encoding="utf-8", errors="replace")
+                    if text.strip() or (rc == 0 and not mv_timed_out):
+                        return SpecializedResult(tool=tid, ok=True, source=text, metadata={"engine": "moonveil"})
+
+                rem = max(5.0, timeout - (_time.monotonic() - t_start))
                 env["MOONVEIL_OUT_DIR"] = str(tmp)
-                cmd = [sys.executable, str(PKG_DIR / "moonveil" / "moonveil_decompile.py"), str(inp), str(outp)]
-                rc, stdout_s, stderr_s = _run_proc(cmd, env=env, timeout=timeout)
+                cmd = [sys.executable, str(mv_dir / "moonveil_decompile.py"), str(inp), str(outp)]
+                rc2, stdout2, stderr2 = _run_proc(cmd, env=env, timeout=rem)
                 disasm_txt = ""
                 for dname in ("moonveil_disasm.txt", "moonveil_beta_disasm.txt"):
                     df = tmp / dname
@@ -826,7 +853,7 @@ def run_deobfuscator(
                         break
                 if outp.is_file() and outp.read_text(encoding="utf-8", errors="replace").strip():
                     text = outp.read_text(encoding="utf-8", errors="replace")
-                    return SpecializedResult(tool=tid, ok=True, source=text, disasm=disasm_txt)
+                    return SpecializedResult(tool=tid, ok=True, source=text, disasm=disasm_txt, metadata={"engine": "moonveil-legacy"})
                 # Fallback to recovered strings (v1.4.x fallback or beta mode)
                 for sname in ("moonveil_strings.txt", "moonveil_beta_strings.txt"):
                     str_f = tmp / sname
@@ -838,7 +865,7 @@ def run_deobfuscator(
                                 ok=True,
                                 source="\n".join(f"-- string: {s}" for s in strs) + "\n",
                                 disasm=disasm_txt,
-                                metadata={"recovered_strings": strs},
+                                metadata={"recovered_strings": strs, "engine": "moonveil-legacy"},
                             )
                 if disasm_txt.strip():
                     return SpecializedResult(
@@ -846,8 +873,11 @@ def run_deobfuscator(
                         ok=True,
                         source="-- MoonVeil beta disassembly recovered (see disasm)\n",
                         disasm=disasm_txt,
+                        metadata={"engine": "moonveil-legacy"},
                     )
-                msg = (stderr_s or stdout_s).strip()[:400] or f"moonveil failed (exit {rc})"
+                msg = (stderr2 or stdout2 or stderr_s or stdout_s).strip()[:400] or (
+                    f"moonveil timed out after {timeout:.0f}s" if mv_timed_out else f"moonveil failed (exit {rc2})"
+                )
                 return SpecializedResult(tool=tid, ok=False, error=msg)
 
             if tid == "luau_vm_v3":

@@ -1,5 +1,4 @@
-uhmm made by larpcorrupt and federal 6767
+SnowVeil static VM & macro-stream deobfuscator.
 
 Usage:
-  node deobf.js cheekyboi.lua -o output.lua
-  node deobf.js input.lua
+  node deobf.js <input.lua> <output.lua>

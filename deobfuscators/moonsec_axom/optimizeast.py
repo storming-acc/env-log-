@@ -1114,15 +1114,7 @@ def optimizetree(tree, maxlaps=40):
     resugarfunctions(tree)
     return tree
 
-BANNER = (
-    "--[[\n"
-    "deobfuscated by Axomic moonsec deobfuscator\n"
-    "our yt channel : https://youtube.com/@axos0022\n"
-    "our discord servers :\n"
-    "https://discord.gg/Sps39CydcZ\n"
-    "https://discord.gg/hX4sbTbXyM\n"
-    "]]"
-)
+BANNER = ""
 
 def stripbanner(text):
     s = text.lstrip()
@@ -1136,7 +1128,7 @@ def stripbanner(text):
     return text
 
 def withbanner(text):
-    return BANNER + "\n" + stripbanner(text)
+    return stripbanner(text)
 
 def run(pathin, pathout):
     src = open(pathin, encoding='utf-8').read()

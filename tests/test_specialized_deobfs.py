@@ -389,6 +389,60 @@ class SpecializedDeobfTests(unittest.TestCase):
             self.assertIn("is_harness_closure", (vm / "ldo.cpp").read_text(encoding="utf-8"))
             self.assertIn("false && FFlag::LuauSandboxFreezesVectorMetatable", (vm / "linit.cpp").read_text(encoding="utf-8"))
 
+    def test_moonveil_v2_and_no_credit_banners(self) -> None:
+        from deobfuscators.moonveil.moonveil.exportsource import banner, render
+        self.assertEqual(banner, "")
+        rendered, _ = render("-- old\nlocal old = 42\nprint(old)\n")
+        self.assertNotIn("Axomic", rendered)
+        self.assertNotIn("youtube.com", rendered)
+        self.assertNotIn("discord.gg", rendered)
+        self.assertEqual(rendered, "print(42)\n")
+
+        forbidden = (
+            "deobfuscated by",
+            "Deobfed by",
+            "made by 2zvh",
+            "by 2zvh",
+            "Axomic",
+            "youtube.com/@axos0022",
+            "discord.gg/Sps39CydcZ",
+            "discord.gg/qteAQmfJmP",
+            "LeakD",
+            "omniDBF",
+            "dsc.gg/odbf",
+        )
+
+        # Tool registry display names and output formatters must not expose third-party credits
+        for t in list_deobfuscators(luau_bin=resolve_luau()):
+            for tok in forbidden:
+                self.assertNotIn(tok.lower(), t["name"].lower())
+
+        if shutil.which("node"):
+            clyde_p = subprocess.run(
+                [
+                    "node",
+                    "-e",
+                    "const c=require('./deobfuscators/clyde/clyde_static_deob');"
+                    "const r=c.deobfuscateClyde('print(1)');"
+                    "console.log(JSON.stringify(r));",
+                ],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(clyde_p.returncode, 0, clyde_p.stderr)
+            for tok in forbidden:
+                self.assertNotIn(tok.lower(), clyde_p.stdout.lower())
+
+            prom_p = subprocess.run(
+                [
+                    "node",
+                    "-e",
+                    "const p=require('./deobfuscators/prom_axom/src/pipeline');"
+                    "if(p.attribution!=='')process.exit(2);",
+                ],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(prom_p.returncode, 0, prom_p.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

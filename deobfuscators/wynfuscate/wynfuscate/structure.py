@@ -593,5 +593,5 @@ def liftscriptgen2(sem):
     collectnamesfromnbs(nbs)
     lifter = lifter2(sem)
     main = lifter.liftproto(0)
-    prelude = "-- [[ deobfuscated by Axomic wynfuscate deobfuscation | our YouTube channel : https://youtube.com/@axos0022 | our discord server : https://discord.gg/axomx / https://discord.gg/Sps39CydcZ ]]\nlocal select, type, unpack, pairs, next, tostring, tonumber = select, type, unpack, pairs, next, tostring, tonumber\nlocal table, math, string = table, math, string\nif not table.unpack then table.unpack = unpack end\nif not table.pack then\n  function table.pack(...) return { n = select('#', ...), ... } end\nend\nlocal _G = getfenv and getfenv() or _G\n"
+    prelude = "local select, type, unpack, pairs, next, tostring, tonumber = select, type, unpack, pairs, next, tostring, tonumber\nlocal table, math, string = table, math, string\nif not table.unpack then table.unpack = unpack end\nif not table.pack then\n  function table.pack(...) return { n = select('#', ...), ... } end\nend\nlocal _G = getfenv and getfenv() or _G\n"
     return prelude + '\nlocal main = ' + main + '\nmain(...)\n'

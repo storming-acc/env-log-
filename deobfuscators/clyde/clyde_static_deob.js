@@ -1,4 +1,3 @@
-// hey yall :3 (jesus loves u)
 'use strict';
 
 const lift2 = require('./clyde/lift2.js');
@@ -3936,11 +3935,8 @@ function regSkeleton(body, roles) {
   return s;
 }
 
-const CREDIT = "-- Deobfed by jamie's deobfuscator at <<https://github.com/JamiesNolandGiggleShi1er/ClydeDeobfuscator>> also join omniDBF pls <<dsc.gg/odbf>>";
-
 function stamp(text) {
-  if (typeof text !== 'string' || !text.length) return text;
-  return text.startsWith(CREDIT) ? text : CREDIT + '\n' + text;
+  return text;
 }
 
 function deobfuscateClyde(content) {

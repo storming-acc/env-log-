@@ -1,4 +1,3 @@
-// hey yall :3 (jesus loves u)
 'use strict';
 
 const { OP, JUMP_ARG } = require('./cfg.js');

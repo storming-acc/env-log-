@@ -1,4 +1,3 @@
-// hey yall :3 (jesus loves u)
 'use strict';
 
 const { E, render, isIdent } = require('./luaemit.js');

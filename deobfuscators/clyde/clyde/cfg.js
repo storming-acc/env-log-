@@ -1,4 +1,3 @@
-// hey yall :3 (jesus loves u)
 'use strict';
 
 const { ARGCNT, OPNAME } = require('./vmspec.js');

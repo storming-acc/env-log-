@@ -160,6 +160,7 @@ SUMMARY	events=5	ops=665	instances=1	class:Backpack=1	class:Camera=1	class:DataM
 
 - `bin/` — Vendored patched Luau (`luau`, `luau.exe`) and AST (`luau-ast`, `luau-ast.exe`) binaries
 - `envlog.py` — Python CLI runner, payload encoder, timeout supervisor, and formatters
+- `whlist_fetcher.py` — Standalone Luau whitelist/loader fetcher CLI & library (`Luarmor`, `Junkie`, `FlowAuth`, `ObscuraVM`, and generic multi-hop HTTP URL resolution)
 - `api_server.py` — Zero-dependency HTTP API and Web UI (`0.0.0.0:8000`, `--ttl 300` auto-stop, GitHub/Gist link resolution)
 - `deobf.py` — Obfuscator detector and static deobfuscation/routing orchestrator (`Luraph`, `MoonVeil`, `Moonsec`, `IronBrew2`, `77fuscator`, `PSU`, `Prometheus`, `Hercules`, `Clyde`, `Ironveil`, `SnowVeil`, `Arcway`, `Voltfuscator`, `wYnFuscate`, `Boronide`, `Centurion`, `Fulcrum`, `SynapseXen`, `WeAreDevs`, `LuaObfuscator`: auto-routes to specialized VM lifters in `deobfuscators/` and falls back to multi-pass static simplification, CFF unflattening, string/constant folding, and formatting)
 - `deobfuscators/` — Unified registry and 19 integrated static/hybrid deobfuscators (`luraph`, `moonsec`, `moonsec_axom`, `ib2`, `ib2_axom`, `f77`, `prometheus`, `prom_axom`, `promdeobf`, `clyde`, `hercules`, `ironveil`, `luaobfuscator`, `moonveil`, `snowveil`, `voltfuscator`, `wynfuscate`, `arcway`, `luau_vm_v3`) plus shared Lua 5.1 AST & bytecode IR/lifter (`lua_ast.py`, `luac_lift.py`, `_vendor/`); see `deobfuscators/README.md`

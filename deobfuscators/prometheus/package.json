@@ -1,7 +1,7 @@
 {
   "name": "prometheus-deobfuscator",
   "version": "1.0.0",
-  "description": "baby shark",
+  "description": "Static deobfuscator for Prometheus-obfuscated Lua scripts",
   "type": "commonjs",
   "main": "src/index.js",
   "bin": {

@@ -26,7 +26,7 @@ Static and hybrid deobfuscators integrated alongside pure-Python static VM devir
 | `hercules` | Hercules | Python | `hercules/deobfhercules.py` | Hercules payload decoder, Lua 5.4 / custom VM decompiler. |
 | `ironveil` | Ironveil | Node.js | `ironveil/index.js` | Ironveil string table / table-rotation deobfuscator & formatter. |
 | `luaobfuscator` | LuaObfuscator | Python | `luaobfuscator_py/cli.py` | Pure-Python ChaoticGood/Evil/VM solver (`luaobfuscator_py/`). |
-| `moonveil` | MoonVeil v1.4.x / beta | Python + Luau | `moonveil/moonveil_decompile.py` | MoonVeil proto devirtualizer, beta dump harvester & string extractor (`MOONVEIL_OUT_DIR` isolated). |
+| `moonveil` | MoonVeil v1.0.5–v2.0.26 | Python (Luau fallback) | `moonveil/moonveil/` | Pure-Python MoonVeil v1.0.5–v2.0.26 VM/CFF devirtualizer & readable source exporter, with legacy `moonveil_decompile.py` disassembly/string fallback. |
 | `snowveil` | SnowVeil | Node.js | `snowveil/deobf.js` | SnowVeil VM & macro-stream static lifter. |
 | `voltfuscator` | Voltfuscator v8.x | Python | `voltfuscator/voltfuscatordeobfuscate.py` | Pure-Python Voltfuscator constant & VM decoder. |
 | `wynfuscate` | wYnFuscate | Python | `wynfuscate/wynfuscate_deobfuscator.py` | Pure-Python wYnFuscate VM lifter, disassembler & bootstrap string extractor. |

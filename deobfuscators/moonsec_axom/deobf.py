@@ -24,14 +24,6 @@ def detect(src: str) -> str | None:
 
 
 def _strip_banner(text: str) -> str:
-    s = text.lstrip()
-    if s.startswith("--[[") and "Axomic moonsec" in s[:256]:
-        end = s.find("]]")
-        if end != -1:
-            return s[end + 2:].lstrip("\r\n")
-    if s.startswith("-- [[") and "Axomic" in s[:256]:
-        nl = s.find("\n")
-        return s[nl + 1:] if nl != -1 else ""
     return text
 
 

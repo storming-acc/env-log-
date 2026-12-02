@@ -1,5 +1,5 @@
 {
-  "name": "axomic-prometheus-deobfuscator",
+  "name": "prometheus-ast-deobfuscator",
   "version": "1.0.0",
   "private": true,
   "type": "commonjs",
